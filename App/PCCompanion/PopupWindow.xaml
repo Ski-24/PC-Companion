@@ -316,6 +316,19 @@
                         RenderOptions.ClearTypeHint="Enabled"
                         TextOptions.TextRenderingMode="ClearType">
                     <Canvas>
+                        <Border x:Name="DisplayPicker" Canvas.Left="14" Canvas.Top="8"
+                                Width="356" Height="26" CornerRadius="10" Cursor="Hand"
+                                Background="{DynamicResource BtnBrush}" Visibility="Collapsed"
+                                MouseLeftButtonDown="OnDisplayPickerClick">
+                            <DockPanel Margin="10,0">
+                                <TextBlock DockPanel.Dock="Right" Text="▾" Margin="8,0,0,0"
+                                           Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="DisplayPickerText" TextTrimming="CharacterEllipsis"
+                                           FontSize="11" Foreground="{DynamicResource TextBrush}"
+                                           VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </Border>
+                        <Canvas x:Name="DisplayControls" Width="384" Height="140">
                         <Grid Canvas.Left="14" Canvas.Top="8" Width="46" Height="44">
                             <TextBlock Text="☀" FontFamily="Segoe UI Emoji" FontSize="24"
                                        Foreground="{DynamicResource TextBrush}"
@@ -345,7 +358,7 @@
                                        Foreground="{DynamicResource TextBrush}"
                                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
-                        <Border Canvas.Left="274" Canvas.Top="15"
+                        <Border x:Name="HdrBtnBorder" Canvas.Left="274" Canvas.Top="15"
                                 Width="92" Height="34" CornerRadius="17"
                                 Background="{DynamicResource BtnBrush}"
                                 Cursor="Hand"
@@ -430,7 +443,7 @@
                         <!-- Auto HDR row — default Y is for no-slider case; code shifts it down when slider visible -->
                         <TextBlock x:Name="AutoHdrLabel"
                                    Canvas.Left="74" Canvas.Top="54"
-                                   Text="Auto HDR"
+                                   Text="Auto HDR (Windows-wide)"
                                    FontFamily="Segoe UI" FontSize="12" FontWeight="Bold"
                                    Foreground="{DynamicResource DimBrush}"/>
                         <TextBlock x:Name="AutoHdrStatus"
@@ -456,6 +469,7 @@
                                        HorizontalAlignment="Center" VerticalAlignment="Center"
                                        TextTrimming="CharacterEllipsis"/>
                         </Border>
+                        </Canvas>
                     </Canvas>
                 </Border>
 

@@ -28,6 +28,7 @@ export abstract class BrightnessDialAction extends SingletonAction<CommandSettin
 
 	private readonly dials = new Set<DialAction<CommandSettings>>();
 	private localValue: number | undefined;
+	private displayId: string | null | undefined;
 	private optimisticUntil = 0;
 	private queuedExePath: string | undefined;
 	private queuedCommand: string | undefined;
@@ -53,6 +54,7 @@ export abstract class BrightnessDialAction extends SingletonAction<CommandSettin
 
 	override async onDialRotate(ev: DialRotateEvent<CommandSettings>): Promise<void> {
 		const status = await readStatus();
+		this.syncDisplay(status);
 		if (!this.canRotate(status)) {
 			this.optimisticUntil = 0;
 			await this.refreshFeedback();
@@ -63,7 +65,8 @@ export abstract class BrightnessDialAction extends SingletonAction<CommandSettin
 		this.localValue = next;
 		this.optimisticUntil = Date.now() + 2500;
 		await this.setFeedback(next);
-		this.queueCommand(ev.payload.settings.exePath, `${this.commandPrefix}${this.formatCommandValue(next)}`);
+		const target = status?.displayId ? `|${status.displayId}` : "";
+		this.queueCommand(ev.payload.settings.exePath, `${this.commandPrefix}${this.formatCommandValue(next)}${target}`);
 		setTimeout(() => this.refreshFeedback().catch(() => undefined), 900).unref();
 	}
 
@@ -74,6 +77,7 @@ export abstract class BrightnessDialAction extends SingletonAction<CommandSettin
 
 	async refreshFeedback(): Promise<void> {
 		const status = await readStatus();
+		this.syncDisplay(status);
 		const value = this.valueFromStatus(status);
 		if (Date.now() < this.optimisticUntil && this.localValue !== undefined && Math.abs(value - this.localValue) > this.step / 2) {
 			await this.setFeedback(this.localValue);
@@ -85,6 +89,13 @@ export abstract class BrightnessDialAction extends SingletonAction<CommandSettin
 	}
 
 	protected abstract valueFromStatus(status?: PcStatus): number;
+
+	private syncDisplay(status?: PcStatus): void {
+		if (this.displayId === status?.displayId) return;
+		this.displayId = status?.displayId;
+		this.localValue = undefined;
+		this.optimisticUntil = 0;
+	}
 
 	private async setFeedback(value: number): Promise<void> {
 		const clamped = this.clamp(value);

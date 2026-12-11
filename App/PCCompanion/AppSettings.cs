@@ -12,6 +12,7 @@ class CardConfig
 // Morning) is applied, so toggling the scene off can restore exactly what was there.
 class SceneSnapshot
 {
+    public string DisplayId { get; set; } = "";
     public bool   GopherWasRunning { get; set; }
     public bool   HdrWasOn         { get; set; }
     public bool   AutoHdrWasOn     { get; set; }
@@ -69,6 +70,12 @@ class AppSettings
     public string Device3Label { get; set; } = "";
     public string Theme        { get; set; } = "Ocean";
     public double SdrBrightness          { get; set; } = 3.0;
+    public string SelectedDisplayId      { get; set; } = "";
+    public Dictionary<string, double> DisplaySdrBrightness { get; set; } = new();
+
+    public double GetSdrBrightness(string? displayId) =>
+        displayId is not null && DisplaySdrBrightness.TryGetValue(displayId, out double value)
+            ? value : SdrBrightness;
     public bool   BrightnessSliderEnabled { get; set; } = true;
     public bool   SdrSliderEnabled        { get; set; } = true;
     public bool   AutoHdrEnabled          { get; set; } = true;

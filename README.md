@@ -38,18 +38,20 @@ Every card has an in-app **( ? ) Help** button; the descriptions below mirror it
   (driver update, reconnect, or a Windows rename) — just re-select the devices in **Settings**.
 
 - **Display** — the HDR / display card:
-  - **HDR** toggle and **Auto HDR** toggle.
+  - With multiple displays connected in Extend mode, use the display picker to control
+    one monitor at a time. Brightness, HDR, SDR Balance, and the corresponding Stream Deck
+    controls follow that selection. SDR Balance is saved separately for each monitor.
+  - **Auto HDR** applies across Windows. Couch and Morning modes start on the primary display
+    and restore display settings on the same monitor.
   - **Display Brightness** drives your monitor over **DDC/CI**. If it doesn't work: enable
     DDC/CI in the monitor's own menu, turn **Eco Mode** off, and try disabling
     G-Sync/FreeSync/VRR or ELMB/ULMB motion-blur reduction. Some docks/adapters block
     DDC/CI entirely.
   - **SDR Balance** adjusts SDR-content brightness while HDR is on. It's app-controlled and
     may not *exactly* mirror the Windows Settings slider.
-  - **Dim** — software dimming for going *darker than your monitor's backlight allows*. With
-    HDR off, drag **Display Brightness** down to **0** and a **Dim** slider appears; it lays a
-    full-desktop color effect across **all** your monitors. Raising brightness back above 0
-    (or turning HDR on) clears it. Great for late-night use when 0% hardware brightness is
-    still too bright. (Doesn't affect fullscreen-exclusive games, which bypass the desktop.)
+  - **Dim** is available with one active display. With HDR off, set **Display Brightness**
+    to **0** to reveal the slider. Raising brightness, turning on HDR, or connecting
+    another display clears the software dimming effect.
 
 - **Prayer Times** — next prayer name + live countdown. It counts down to the **adhan**
   (call to prayer) first; once the adhan passes it counts down to that prayer's **iqama**.

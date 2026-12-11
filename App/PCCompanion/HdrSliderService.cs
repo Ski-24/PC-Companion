@@ -16,56 +16,32 @@ static class HdrSliderService
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern IntPtr GetProcAddress(IntPtr hModule, uint ordinal);
 
-    private static SdrBoostFn? _fn;
-    private static bool _tried;
-
-    private static bool TryInit()
+    private static readonly Lazy<SdrBoostFn?> Boost = new(() =>
     {
-        if (_tried) return _fn is not null;
-        _tried = true;
         try
         {
-            var lib = LoadLibrary("dwmapi.dll");
-            if (lib == IntPtr.Zero) return false;
-            var ptr = GetProcAddress(lib, 171);
-            if (ptr == IntPtr.Zero) return false;
-            _fn = Marshal.GetDelegateForFunctionPointer<SdrBoostFn>(ptr);
+            var library = LoadLibrary("dwmapi.dll");
+            if (library == IntPtr.Zero) return null;
+            var address = GetProcAddress(library, 171);
+            return address == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<SdrBoostFn>(address);
         }
-        catch { }
-        return _fn is not null;
-    }
+        catch { return null; }
+    });
 
-    public static bool IsSupported => TryInit();
+    public static bool IsSupported => Boost.Value is not null;
 
-    /// <summary>Sets SDR content brightness 1.0–6.0 for all monitors. Returns false if not supported.</summary>
-    public static bool Set(double value)
+    /// <summary>Sets SDR content brightness for a specific HDR display.</summary>
+    public static bool Set(string displayId, double value)
     {
-        if (!TryInit() || _fn is null) return false;
+        if (Boost.Value is not { } setBoost) return false;
         try
         {
-            foreach (var hMon in GetHMonitors())
-                _fn(hMon, value);
+            var monitor = HdrDetector.Find(displayId);
+            if (monitor is null || !HdrDetector.IsEnabled(monitor)) return false;
+            setBoost(monitor.Handle, value);
             return true;
         }
         catch { return false; }
     }
 
-    // ── Monitor enumeration ──────────────────────────────────────────────────
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct Rect { public int Left, Top, Right, Bottom; }
-    delegate bool MonEnumProc(IntPtr h, IntPtr hdc, ref Rect rc, IntPtr lp);
-    [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clip, MonEnumProc fn, IntPtr lp);
-
-    [ThreadStatic] static List<IntPtr>? _hmons;
-    static bool Collect(IntPtr h, IntPtr _, ref Rect __, IntPtr ___) { _hmons?.Add(h); return true; }
-
-    static IntPtr[] GetHMonitors()
-    {
-        _hmons = new();
-        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, Collect, IntPtr.Zero);
-        var r = _hmons.ToArray();
-        _hmons = null;
-        return r;
-    }
 }

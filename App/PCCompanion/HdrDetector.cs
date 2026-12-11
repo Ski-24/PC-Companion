@@ -2,252 +2,199 @@ using System.Runtime.InteropServices;
 
 namespace PCCompanion;
 
+// A display's device interface path survives changes to its Windows display number.
+// The native source name and HMONITOR are refreshed before issuing any hardware write.
+internal sealed record DisplayMonitor(string Id, string SourceName, string Name, nint Handle,
+    bool IsPrimary, bool IsMirrored, DisplayTarget? Target)
+{
+    public bool CanAddress => !IsMirrored && Target.HasValue && Id != SourceName;
+
+    public string Label => $"{SourceName.Split("DISPLAY")[^1]} · {Name}" +
+        (IsPrimary ? " (Primary)" : "") + (IsMirrored ? " (Mirrored)" : "");
+}
+
+internal readonly record struct DisplayTarget(uint AdapterLow, int AdapterHigh, uint Id);
+
 static class HdrDetector
 {
-    // Reads the actual per-monitor HDR state — the same flag Win+Alt+B and
-    // Settings → Display → Use HDR toggle.
-    //
-    // Prefers DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2 (Win11 24H2+).
-    // The legacy ..._GET_ADVANCED_COLOR_INFO "advancedColorEnabled" bit does NOT
-    // mean HDR: it means "advanced colour is active", which Automatic Color
-    // Management (WCG) also sets. On a display with ACM on it is stuck at 1
-    // whether HDR is on or off, so it is only a fallback for older Windows.
-    public static bool IsEnabled()
+    private const uint ActivePaths = 2;
+    private const int InsufficientBuffer = 122;
+
+    public static List<DisplayMonitor> GetMonitors()
     {
-        try
+        var sources = new List<(nint Handle, string Name, bool Primary)>();
+        EnumDisplayMonitors(0, 0, (handle, _, _, _) =>
         {
-            // Step 1: get required buffer sizes
-            uint pathCount = 0, modeCount = 0;
-            if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, ref pathCount, ref modeCount) != 0)
-            {
-                Logger.Log("HdrDetector: GetDisplayConfigBufferSizes failed");
-                return false;
-            }
+            var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+            if (GetMonitorInfo(handle, ref info))
+                sources.Add((handle, info.DeviceName, (info.Flags & 1) != 0));
+            return true;
+        }, 0);
 
-            // Step 2: query with allocated buffers
-            var paths = new DISPLAYCONFIG_PATH_INFO[pathCount];
-            var modes = new DISPLAYCONFIG_MODE_INFO[modeCount];
-            if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, ref pathCount, paths,
-                                   ref modeCount, modes, IntPtr.Zero) != 0)
-            {
-                Logger.Log("HdrDetector: QueryDisplayConfig failed");
-                return false;
-            }
-
-            foreach (var path in paths)
-            {
-                var req2 = new DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2
-                {
-                    header = new DISPLAYCONFIG_DEVICE_INFO_HEADER
-                    {
-                        type      = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2,
-                        size      = (uint)Marshal.SizeOf<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2>(),
-                        adapterId = path.targetInfo.adapterId,
-                        id        = path.targetInfo.id,
-                    }
-                };
-                int ret2 = DisplayConfigGetDeviceInfo(ref req2);
-                if (ret2 == 0)
-                {
-                    bool hdrOn = (req2.value & HDR_USER_ENABLED) != 0
-                              || req2.activeColorMode == ADVANCED_COLOR_MODE_HDR;
-                    Logger.Log($"HdrDetector(v2): value=0b{Convert.ToString(req2.value,2).PadLeft(8,'0')} " +
-                               $"hdrEn={((req2.value>>5)&1)} wcgEn={((req2.value>>7)&1)} mode={req2.activeColorMode} → {hdrOn}");
-                    if (hdrOn) return true;
-                    continue;   // this path answered authoritatively: HDR is off here
-                }
-
-                // Fallback: pre-24H2 Windows, where advancedColorEnabled == HDR.
-                var req = new DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO
-                {
-                    header = new DISPLAYCONFIG_DEVICE_INFO_HEADER
-                    {
-                        type      = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
-                        size      = (uint)Marshal.SizeOf<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>(),
-                        adapterId = path.targetInfo.adapterId,
-                        id        = path.targetInfo.id,
-                    }
-                };
-                int ret = DisplayConfigGetDeviceInfo(ref req);
-                Logger.Log($"HdrDetector: ret={ret} value=0b{Convert.ToString(req.value,2).PadLeft(8,'0')} en={(req.value>>1)&1}");
-                if (ret == 0 && (req.value & 2u) != 0)
-                    return true;
-            }
-            return false;
-        }
-        catch (Exception ex)
+        var paths = new List<(string Source, TargetName Name, DisplayTarget Target)>();
+        foreach (var path in QueryPaths())
         {
-            Logger.Log($"HdrDetector: {ex.Message}");
-            return false;
+            var source = new SourceName { Header = Header<SourceName>(1, path.Source.Adapter, path.Source.Id) };
+            if (DisplayConfigGetDeviceInfo(ref source) != 0) continue;
+            var name = new TargetName { Header = Header<TargetName>(2, path.Target.Adapter, path.Target.Id) };
+            DisplayConfigGetDeviceInfo(ref name);
+            var target = new DisplayTarget(path.Target.Adapter.Low, path.Target.Adapter.High, path.Target.Id);
+            paths.Add((source.Name, name, target));
         }
-    }
 
-    // Read-only: returns (supported, enabled) advanced-color (HDR) state of the first
-    // active path that reports either. Used by diagnostics; never throws.
-    public static (bool Supported, bool Enabled) GetAdvancedColorState()
-    {
-        try
+        // Mirrored paths share one desktop source and HMONITOR. Treat them as a group
+        // and suppress writes where the physical monitor cannot be targeted unambiguously.
+        return sources.Select(source =>
         {
-            uint pathCount = 0, modeCount = 0;
-            if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, ref pathCount, ref modeCount) != 0)
-                return (false, false);
+            var matches = paths.Where(path => path.Source == source.Name).ToArray();
+            if (matches.Length == 0)
+                return new DisplayMonitor(source.Name, source.Name, "Display",
+                    source.Handle, source.Primary, false, null);
+            var match = matches[0];
+            string id = matches.Length == 1 && !string.IsNullOrWhiteSpace(match.Name.DevicePath)
+                ? match.Name.DevicePath : source.Name;
+            string name = matches.Length > 1 ? "Displays" :
+                string.IsNullOrWhiteSpace(match.Name.FriendlyName) ? "Display" : match.Name.FriendlyName;
+            return new DisplayMonitor(id, source.Name, name, source.Handle, source.Primary,
+                matches.Length > 1, match.Target);
+        }).OrderByDescending(monitor => monitor.IsPrimary)
+          .ThenBy(monitor => monitor.SourceName, StringComparer.OrdinalIgnoreCase).ToList();
+    }
 
-            var paths = new DISPLAYCONFIG_PATH_INFO[pathCount];
-            var modes = new DISPLAYCONFIG_MODE_INFO[modeCount];
-            if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, ref pathCount, paths,
-                                   ref modeCount, modes, IntPtr.Zero) != 0)
-                return (false, false);
+    public static DisplayMonitor? Find(string id) =>
+        GetMonitors().Find(monitor => string.Equals(monitor.Id, id, StringComparison.OrdinalIgnoreCase));
 
-            foreach (var path in paths)
-            {
-                var req2 = new DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2
-                {
-                    header = new DISPLAYCONFIG_DEVICE_INFO_HEADER
-                    {
-                        type      = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2,
-                        size      = (uint)Marshal.SizeOf<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2>(),
-                        adapterId = path.targetInfo.adapterId,
-                        id        = path.targetInfo.id,
-                    }
-                };
-                if (DisplayConfigGetDeviceInfo(ref req2) == 0)
-                {
-                    bool supported = (req2.value & HDR_SUPPORTED) != 0;
-                    bool enabled   = (req2.value & HDR_USER_ENABLED) != 0
-                                  || req2.activeColorMode == ADVANCED_COLOR_MODE_HDR;
-                    if (supported || enabled) return (supported, enabled);
-                    continue;
-                }
+    public static DisplayMonitor? Primary() => GetMonitors().FirstOrDefault();
 
-                var req = new DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO
-                {
-                    header = new DISPLAYCONFIG_DEVICE_INFO_HEADER
-                    {
-                        type      = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
-                        size      = (uint)Marshal.SizeOf<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>(),
-                        adapterId = path.targetInfo.adapterId,
-                        id        = path.targetInfo.id,
-                    }
-                };
-                if (DisplayConfigGetDeviceInfo(ref req) == 0)
-                {
-                    bool supported = (req.value & 1u) != 0;  // bit 0
-                    bool enabled   = (req.value & 2u) != 0;  // bit 1
-                    if (supported || enabled) return (supported, enabled);
-                }
-            }
-            return (false, false);
+    // Check physical paths as well as desktop sources because cloned monitors share a source.
+    public static bool HasSingleDisplay() =>
+        System.Windows.Forms.Screen.AllScreens.Length == 1 && QueryPaths().Length == 1;
+
+    public static bool IsEnabled() => IsEnabled(Primary());
+
+    public static bool IsEnabled(DisplayMonitor? monitor) => GetAdvancedColorState(monitor).Enabled;
+
+    public static (bool Supported, bool Enabled) GetAdvancedColorState() => GetAdvancedColorState(Primary());
+
+    public static (bool Supported, bool Enabled) GetAdvancedColorState(DisplayMonitor? monitor)
+    {
+        var state = ReadHdr(monitor);
+        return (state.Supported, state.Enabled);
+    }
+
+    public static bool SetEnabled(string displayId, bool enabled)
+    {
+        var monitor = Find(displayId);
+        var state = ReadHdr(monitor);
+        if (!state.Supported || monitor?.Target is not { } target) return false;
+        if (state.Enabled == enabled) return true;
+
+        // Windows 11 24H2 separates HDR and wide-color (ACM). Avoid changing ACM when
+        // its HDR-specific API is present. Older versions use the advanced-color setter.
+        var adapter = new Luid { Low = target.AdapterLow, High = target.AdapterHigh };
+        var request = new SetColorState
+        {
+            Header = Header<SetColorState>(state.Modern ? 16 : 10, adapter, target.Id),
+            Value = enabled ? 1u : 0u,
+        };
+        int error = DisplayConfigSetDeviceInfo(ref request);
+        if (error != 0) Logger.Log($"Set HDR on {monitor.SourceName}: Windows error {error}");
+        return error == 0;
+    }
+
+    private static (bool Supported, bool Enabled, bool Modern) ReadHdr(DisplayMonitor? monitor)
+    {
+        if (monitor is null || !monitor.CanAddress || monitor.Target is not { } target) return default;
+        var adapter = new Luid { Low = target.AdapterLow, High = target.AdapterHigh };
+        var modern = new ColorInfo2 { Header = Header<ColorInfo2>(15, adapter, target.Id) };
+        if (DisplayConfigGetDeviceInfo(ref modern) == 0)
+        {
+            bool enabled = (modern.Value & (1u << 5)) != 0 || modern.ActiveColorMode == 2;
+            return ((modern.Value & (1u << 4)) != 0 || enabled, enabled, true);
         }
-        catch { return (false, false); }
+
+        var legacy = new ColorInfo { Header = Header<ColorInfo>(9, adapter, target.Id) };
+        if (DisplayConfigGetDeviceInfo(ref legacy) != 0) return default;
+        bool legacyEnabled = (legacy.Value & 2u) != 0;
+        return ((legacy.Value & 1u) != 0 || legacyEnabled, legacyEnabled, false);
     }
 
-    // ── P/Invoke ──────────────────────────────────────────────────────────────
-
-    // ── P/Invoke ──────────────────────────────────────────────────────────────
-
-    const uint QDC_ONLY_ACTIVE_PATHS = 2;
-    const int  DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO   = 9;
-    const int  DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2 = 15;  // Win11 24H2+
-
-    // DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2.value bits
-    const uint HDR_SUPPORTED    = 1u << 4;   // highDynamicRangeSupported
-    const uint HDR_USER_ENABLED = 1u << 5;   // highDynamicRangeUserEnabled
-    // DISPLAYCONFIG_ADVANCED_COLOR_MODE: 0 = SDR, 1 = WCG, 2 = HDR
-    const uint ADVANCED_COLOR_MODE_HDR = 2;
-
-    [DllImport("user32.dll")]
-    static extern int GetDisplayConfigBufferSizes(uint flags, ref uint numPathArrayElements, ref uint numModeInfoArrayElements);
-
-    [DllImport("user32.dll")]
-    static extern int QueryDisplayConfig(
-        uint flags,
-        ref uint numPathArrayElements,   [Out] DISPLAYCONFIG_PATH_INFO[] pathArray,
-        ref uint numModeInfoArrayElements, [Out] DISPLAYCONFIG_MODE_INFO[] modeInfoArray,
-        IntPtr currentTopologyId);
-
-    [DllImport("user32.dll")]
-    static extern int DisplayConfigGetDeviceInfo(ref DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO req);
-
-    [DllImport("user32.dll")]
-    static extern int DisplayConfigGetDeviceInfo(ref DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 req);
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct LUID { public uint LowPart; public int HighPart; }
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct DISPLAYCONFIG_DEVICE_INFO_HEADER
+    private static PathInfo[] QueryPaths()
     {
-        public int  type;
-        public uint size;
-        public LUID adapterId;
-        public uint id;
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            if (GetDisplayConfigBufferSizes(ActivePaths, out uint pathCount, out uint modeCount) != 0)
+                break;
+            var paths = new PathInfo[pathCount];
+            var modes = new ModeInfo[modeCount];
+            int error = QueryDisplayConfig(ActivePaths, ref pathCount, paths, ref modeCount, modes, 0);
+            if (error == 0) return paths[..(int)pathCount];
+            if (error != InsufficientBuffer) break;
+        }
+        return [];
     }
 
-    // value bits: 0=supported, 1=enabled, 2=wideColorEnforced, 3=forceDisabled
-    [StructLayout(LayoutKind.Sequential)]
-    struct DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO
+    private static InfoHeader Header<T>(int type, Luid adapter, uint id) where T : struct =>
+        new() { Type = type, Size = (uint)Marshal.SizeOf<T>(), Adapter = adapter, Id = id };
+
+    private delegate bool MonitorCallback(nint monitor, nint hdc, nint rect, nint data);
+    [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(nint hdc, nint clip, MonitorCallback callback, nint data);
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
+    [DllImport("user32.dll")] private static extern int GetDisplayConfigBufferSizes(uint flags, out uint paths, out uint modes);
+    [DllImport("user32.dll")] private static extern int QueryDisplayConfig(uint flags, ref uint paths, [Out] PathInfo[] pathInfo, ref uint modes, [Out] ModeInfo[] modeInfo, nint topology);
+    [DllImport("user32.dll")] private static extern int DisplayConfigGetDeviceInfo(ref SourceName info);
+    [DllImport("user32.dll")] private static extern int DisplayConfigGetDeviceInfo(ref TargetName info);
+    [DllImport("user32.dll")] private static extern int DisplayConfigGetDeviceInfo(ref ColorInfo info);
+    [DllImport("user32.dll")] private static extern int DisplayConfigGetDeviceInfo(ref ColorInfo2 info);
+    [DllImport("user32.dll")] private static extern int DisplayConfigSetDeviceInfo(ref SetColorState info);
+
+    [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct MonitorInfo
     {
-        public DISPLAYCONFIG_DEVICE_INFO_HEADER header;
-        public uint value;
-        public uint colorEncoding;
-        public uint bitsPerColorChannel;
+        public int Size;
+        public Rect Monitor, Work;
+        public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
     }
-
-    // value bits: 0=advancedColorSupported, 1=advancedColorActive, 2=reserved1,
-    // 3=advancedColorLimitedByPolicy, 4=highDynamicRangeSupported,
-    // 5=highDynamicRangeUserEnabled, 6=wideColorSupported, 7=wideColorUserEnabled
+    [StructLayout(LayoutKind.Sequential)] private struct Luid { public uint Low; public int High; }
     [StructLayout(LayoutKind.Sequential)]
-    struct DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2
+    private struct InfoHeader { public int Type; public uint Size; public Luid Adapter; public uint Id; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct SourceName
     {
-        public DISPLAYCONFIG_DEVICE_INFO_HEADER header;
-        public uint value;
-        public uint colorEncoding;
-        public uint bitsPerColorChannel;
-        public uint activeColorMode;
+        public InfoHeader Header;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct DISPLAYCONFIG_RATIONAL { public uint Numerator; public uint Denominator; }
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct DISPLAYCONFIG_PATH_SOURCE_INFO
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct TargetName
     {
-        public LUID adapterId;
-        public uint id;
-        public uint modeInfoIdx;
-        public uint statusFlags;
+        public InfoHeader Header;
+        public uint Flags, OutputTechnology;
+        public ushort EdidManufacturer, EdidProduct;
+        public uint ConnectorInstance;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string FriendlyName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DevicePath;
     }
-
     [StructLayout(LayoutKind.Sequential)]
-    struct DISPLAYCONFIG_PATH_TARGET_INFO
-    {
-        public LUID                  adapterId;
-        public uint                  id;
-        public uint                  modeInfoIdx;
-        public uint                  outputTechnology;
-        public uint                  rotation;
-        public uint                  scaling;
-        public DISPLAYCONFIG_RATIONAL refreshRate;
-        public uint                  scanLineOrdering;
-        public int                   targetAvailable; // BOOL = 4 bytes
-        public uint                  statusFlags;
-    }
-
+    private struct ColorInfo { public InfoHeader Header; public uint Value, Encoding, BitsPerChannel; }
     [StructLayout(LayoutKind.Sequential)]
-    struct DISPLAYCONFIG_PATH_INFO
-    {
-        public DISPLAYCONFIG_PATH_SOURCE_INFO sourceInfo;
-        public DISPLAYCONFIG_PATH_TARGET_INFO targetInfo;
-        public uint flags;
-    }
-
+    private struct ColorInfo2 { public InfoHeader Header; public uint Value, Encoding, BitsPerChannel, ActiveColorMode; }
     [StructLayout(LayoutKind.Sequential)]
-    struct DISPLAYCONFIG_MODE_INFO
+    private struct SetColorState { public InfoHeader Header; public uint Value; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PathSource { public Luid Adapter; public uint Id, ModeIndex, Status; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PathTarget
     {
-        public uint infoType;
-        public uint id;
-        public LUID adapterId;
-        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 48)]
-        public byte[] modeUnion; // largest union member (DISPLAYCONFIG_TARGET_MODE = 48 bytes)
+        public Luid Adapter;
+        public uint Id, ModeIndex, Technology, Rotation, Scaling;
+        public uint RefreshNumerator, RefreshDenominator, ScanLineOrdering;
+        public int Available;
+        public uint Status;
     }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PathInfo { public PathSource Source; public PathTarget Target; public uint Flags; }
+    // The mode buffer is required by QueryDisplayConfig. Its contents are unused.
+    [StructLayout(LayoutKind.Sequential, Size = 64)] private struct ModeInfo { private ulong _alignment; }
 }

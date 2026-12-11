@@ -79,6 +79,10 @@ export class DialBrightness extends BrightnessDialAction {
 	protected valueFromStatus(status?: PcStatus): number {
 		return typeof status?.displayBrightness === "number" ? status.displayBrightness : 50;
 	}
+
+	protected canRotate(status?: PcStatus): boolean {
+		return status?.hdr !== true && typeof status?.displayBrightness === "number";
+	}
 }
 
 @action({ UUID: "com.abdulla.pccompanion.dial-sdr" })
@@ -122,7 +126,7 @@ export class DialDim extends BrightnessDialAction {
 
 	// Software dim is an SDR-mode tool (HDR uses the SDR Balance dial instead).
 	protected canRotate(status?: PcStatus): boolean {
-		return status?.hdr !== true && status?.displayBrightness === 0;
+		return status?.dimAvailable !== false && status?.hdr !== true && status?.displayBrightness === 0;
 	}
 
 	protected override glyphMarkup(): string {

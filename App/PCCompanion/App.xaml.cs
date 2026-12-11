@@ -83,6 +83,7 @@ public partial class App
 
         _popup = new PopupWindow();
         _tray  = new TrayManager(_popup);
+        _popup.RefreshState();
 
         // Listen for commands from `PCCompanion.exe --<cmd>` launched by Stream Deck / CLI.
         _pipeThread = new Thread(PipeServerLoop) { IsBackground = true, Name = "CmdPipe" };

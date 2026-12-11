@@ -33,7 +33,7 @@ public partial class PopupWindow : Window
     private bool _settingsExpanded;
     private bool _actionInProgress;
     private bool _suppressSliders;
-    private CancellationTokenSource? _hdrCts;
+    private object? _displayRefresh;
     private bool _brightnessCapturing;
     private bool _sdrCapturing;
     private bool _dimCapturing;
@@ -43,16 +43,21 @@ public partial class PopupWindow : Window
     // (HDR off); raising brightness back above 0 clears the dim and re-hides it.
     private bool _dimRevealed;
     private bool _hdrOnLast;
+    private bool _hdrToggleInProgress;
+    private DisplayMonitor? _display;
+    private List<DisplayMonitor> _monitors = new();
+    private const int DisplayPickerHeight = 36;
+    private int DisplayControlOffset => _monitors.Count > 1 ? DisplayPickerHeight : 0;
+    private bool _canDim;
     private PrayerTimesModule?        _prayerModule;
     private string _latestPrayerStatus = "Prayer";
     private string _latestPrayerCountdown = "";
-    private int? _lastBrightnessCommand;
-    private DateTimeOffset _lastBrightnessCommandUtc;
     private int? _lastKnownBrightness;
     private bool _brightnessSetInProgress;
-    private int? _pendingBrightnessSet;
+    private readonly Dictionary<string, int> _pendingBrightness = new();
+    private readonly Dictionary<string, int> _requestedBrightness = new();
     private bool _sdrSetInProgress;
-    private double? _pendingSdrSet;
+    private readonly Dictionary<string, double> _pendingSdr = new();
     private DateTimeOffset _suppressCommandPopupUntil;
     private TextBlock? _couchAudioText;
     private TextBlock? _morningAudioText;
@@ -203,11 +208,8 @@ public partial class PopupWindow : Window
         // Pre-populate HDR state before the window becomes visible so there is no
         // intermediate "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬ÂÃƒâ€šÃ‚Â ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â·ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â·ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â·" flash. HdrDetector.IsEnabled() is a fast Win32
         // P/Invoke (QueryDisplayConfig) and is safe to call on the UI thread.
-        var res    = Application.Current.Resources;
-        bool hdrOn = HdrDetector.IsEnabled();
-        HdrStatus.Text       = hdrOn ? "ON"  : "OFF";
-        HdrStatus.Foreground = hdrOn ? (Brush)res["GoodBrush"] : (Brush)res["BadBrush"];
-        HdrBtn.Text          = hdrOn ? "Turn Off" : "Turn On";
+        RefreshDisplaySelection();
+        UpdateHdrAvailability(HdrDetector.GetAdvancedColorState(_display));
         Show();
         Activate();
         RefreshState();
@@ -348,6 +350,17 @@ public partial class PopupWindow : Window
     public async Task HandleCommand(string command)
     {
         Logger.Log($"HandleCommand: {command}");
+        if (_display is null) RefreshDisplaySelection();
+
+        // Stream Deck binds dial events to the display shown when the dial was turned.
+        // Plain CLI commands still operate on the current selection.
+        int separator = command.IndexOf('|');
+        if (separator >= 0)
+        {
+            if (!string.Equals(command[(separator + 1)..], _display?.Id,
+                    StringComparison.OrdinalIgnoreCase)) return;
+            command = command[..separator];
+        }
 
         if (command == "--show-popup")
         {
@@ -370,35 +383,19 @@ public partial class PopupWindow : Window
 
         if (TryParseCommandValue(command, "--adjust-sdr=", out double sdrDelta))
         {
-            if (!HdrDetector.IsEnabled()) return;
-            await ApplySdrDelta(sdrDelta);
+            await ApplySdrValue(AppSettings.Current.GetSdrBrightness(_display?.Id) + sdrDelta);
             return;
         }
 
         if (TryParseCommandValue(command, "--set-sdr=", out double sdrValue))
         {
-            if (!HdrDetector.IsEnabled()) return;
             await ApplySdrValue(sdrValue);
             return;
         }
 
         if (TryParseCommandValue(command, "--set-dim=", out double dimValue))
         {
-            // A zero command is always a safe reset. Positive software dimming is only
-            // valid after hardware brightness has reached its floor. Enforce that here,
-            // not just in the UI/plugin, because stale Stream Deck events and other CLI
-            // clients can otherwise activate the compositor effect unexpectedly.
-            if (dimValue > 0 && HdrDetector.IsEnabled())
-            {
-                Logger.Log("Dim command ignored: HDR is enabled");
-                return;
-            }
-            if (dimValue > 0 && _lastKnownBrightness != 0)
-            {
-                Logger.Log($"Dim command ignored: hardware brightness is {_lastKnownBrightness?.ToString() ?? "unknown"}, not 0");
-                return;
-            }
-            await ApplyDimValue(dimValue);
+            ApplyDimValue(dimValue);
             return;
         }
 
@@ -429,7 +426,8 @@ public partial class PopupWindow : Window
     {
         value = 0;
         return command.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
-               double.TryParse(command[prefix.Length..], NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+               double.TryParse(command[prefix.Length..], NumberStyles.Float, CultureInfo.InvariantCulture, out value) &&
+               double.IsFinite(value);
     }
 
     private void StartAutoHide(TimeSpan delay)
@@ -553,7 +551,80 @@ public partial class PopupWindow : Window
     // PositionWindow logic so it re-anchors above the taskbar. Marshalled to the UI
     // thread because SystemEvents can fire on a background thread; only acts when visible.
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
-        => Dispatcher.BeginInvoke(() => { if (IsVisible) PositionWindow(); });
+        => Dispatcher.BeginInvoke(() =>
+        {
+            if (IsVisible) PositionWindow();
+            RefreshState();
+        });
+
+    private void RefreshDisplaySelection()
+    {
+        _monitors = HdrDetector.GetMonitors();
+        string preferred = AppSettings.Current.SelectedDisplayId;
+        var next = _monitors.Find(m => string.Equals(m.Id, preferred, StringComparison.OrdinalIgnoreCase))
+            ?? _monitors.FirstOrDefault();
+        bool changed = _display?.Id != next?.Id;
+        _display = next;
+        DisplayPicker.Visibility = _monitors.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        DisplayPickerText.Text = next?.Label ?? "";
+        DisplayPicker.ToolTip = next?.Label;
+        Canvas.SetTop(DisplayControls, DisplayControlOffset);
+
+        if (changed)
+        {
+            _lastKnownBrightness = null;
+            _dimRevealed = false;
+            _brightnessCapturing = _sdrCapturing = _dimCapturing = false;
+            if (BrightnessSlider.IsMouseCaptured) BrightnessSlider.ReleaseMouseCapture();
+            if (SdrSlider.IsMouseCaptured) SdrSlider.ReleaseMouseCapture();
+            if (DimSlider.IsMouseCaptured) DimSlider.ReleaseMouseCapture();
+            BrightnessSlider.IsEnabled = SdrSlider.IsEnabled = false;
+        }
+
+        _canDim = _monitors.Count == 1 && next is { CanAddress: true } && HdrDetector.HasSingleDisplay();
+        if ((changed || !_canDim) && DimOverlay.Level > 0) DimOverlay.Reset();
+    }
+
+    private void OnDisplayPickerClick(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        if (_editMode || _monitors.Count < 2) return;
+        var choices = _monitors;
+        var screenPx = DisplayPicker.PointToScreen(new Point(0, DisplayPicker.ActualHeight + 2));
+        var screenPt = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformFromDevice
+            .Transform(screenPx) ?? screenPx;
+        var dialog = new DropdownWindow(choices.Select(m => m.Label).ToArray(),
+            choices.FindIndex(m => m.Id == _display?.Id), screenPt, (int)DisplayPicker.ActualWidth)
+            { Owner = this };
+        _actionInProgress = true;
+        dialog.Selected += index =>
+        {
+            var settings = AppSettings.Current;
+            settings.SelectedDisplayId = choices[index].Id;
+            settings.Save();
+            RefreshState();
+        };
+        dialog.Closed += (_, _) => _actionInProgress = false;
+        dialog.Show();
+    }
+
+    private void SetDisplayCardHeight(int height)
+    {
+        DisplayControls.Height = height;
+        DisplayCard.Height = DisplayControlOffset + height;
+    }
+
+    private void UpdateHdrAvailability((bool Supported, bool Enabled) hdr)
+    {
+        var resources = Application.Current.Resources;
+        bool supported = hdr.Supported;
+        HdrStatus.Text = _display?.IsMirrored == true ? "Mirrored displays" :
+            supported ? (hdr.Enabled ? "ON" : "OFF") : "Unavailable";
+        HdrStatus.Foreground = (Brush)resources[!supported ? "DimBrush" : hdr.Enabled ? "GoodBrush" : "BadBrush"];
+        HdrBtn.Text = supported ? (hdr.Enabled ? "Turn Off" : "Turn On") : "N/A";
+        HdrBtnBorder.IsEnabled = supported;
+        HdrBtnBorder.Opacity = supported ? 1 : 0.45;
+    }
 
     protected override void OnClosed(EventArgs e)
     {
@@ -649,26 +720,22 @@ public partial class PopupWindow : Window
 
     private async Task DoToggleHdr()
     {
+        if (_hdrToggleInProgress || _sceneInProgress || _brightnessSetInProgress ||
+            _sdrSetInProgress || _display is not { } display) return;
+        _hdrToggleInProgress = true;
         _actionInProgress = true;
         try
         {
-            SendHdrKeys();
-            await Task.Delay(700);
-
-            // If HDR just turned ON, Windows resets the DWM compositor SDR boost to max.
-            // Re-apply the saved value so the screen matches the app slider.
-            bool hdrNowOn = await Task.Run(() => HdrDetector.IsEnabled());
-            if (hdrNowOn && HdrSliderService.IsSupported)
-            {
-                double saved = ClampSdr(AppSettings.Current.SdrBrightness);
-                Logger.Log($"DoToggleHdr: HDR on ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â re-applying saved SDR brightness {saved:F1}");
-                await Task.Run(() => HdrSliderService.Set(saved));
-            }
-
-            RefreshState();
+            var hdr = HdrDetector.GetAdvancedColorState(display);
+            if (hdr.Supported) await SetHdrState(display.Id, !hdr.Enabled);
         }
         catch (Exception ex) { Logger.Log($"ToggleHdr: {ex.Message}"); }
-        finally { _actionInProgress = false; }
+        finally
+        {
+            _hdrToggleInProgress = false;
+            _actionInProgress = false;
+            RefreshState();
+        }
     }
 
     private async Task DoToggleAutoHdr()
@@ -678,7 +745,7 @@ public partial class PopupWindow : Window
         _actionInProgress = true;
         try
         {
-            bool hdrOn = await Task.Run(() => HdrDetector.IsEnabled());
+            bool hdrOn = HdrDetector.IsEnabled(_display);
             if (!hdrOn) return;
 
             var current = await Task.Run(() => AutoHdrService.GetState());
@@ -784,46 +851,35 @@ public partial class PopupWindow : Window
         if (!_brightnessCapturing)
             BrightnessLabel.Text = "...";
 
-        _hdrCts?.Cancel();
-        var cts = _hdrCts = new CancellationTokenSource();
+        var refresh = _displayRefresh = new object();
+        RefreshDisplaySelection();
+        var display = _display;
+        var hdr = HdrDetector.GetAdvancedColorState(display);
+        bool hdrOn = hdr.Enabled;
+        UpdateHdrAvailability(hdr);
+        if (hdrOn && DimOverlay.Level > 0) DimOverlay.Reset();
+        var sceneDisplay = cfg.Couch.Active || cfg.Morning.Active ? GetSceneDisplay() : null;
+        bool sameDisplay = sceneDisplay?.Id == display?.Id;
+        var sceneHdr = sameDisplay ? hdrOn : HdrDetector.IsEnabled(sceneDisplay);
+        var brtTask = Task.Run(() => (Selected: BrightnessService.Get(display),
+            Scene: sameDisplay ? -1 : BrightnessService.Get(sceneDisplay)));
+        var autoHdr = AutoHdrService.GetState();
+        var brightness = await brtTask;
+        if (!ReferenceEquals(_displayRefresh, refresh)) return;
 
-        // Run HDR detection, brightness, and Auto HDR registry read in parallel
-        var hdrTask     = Task.Run(() => HdrDetector.IsEnabled());
-        var brtTask     = Task.Run(() => BrightnessService.Get());
-        var autoHdrTask = Task.Run(() => AutoHdrService.GetState());
-        bool hdrOn  = await hdrTask;
-        int  brt    = await brtTask;
-        var  autoHdr = await autoHdrTask;
-        if (cts.IsCancellationRequested) return;
-        if (_lastBrightnessCommand.HasValue &&
-            DateTimeOffset.UtcNow - _lastBrightnessCommandUtc < TimeSpan.FromSeconds(8))
-        {
-            brt = _lastBrightnessCommand.Value;
-        }
-        _lastKnownBrightness = brt >= 0 ? brt : null;
+        int brt = brightness.Selected;
+        _lastKnownBrightness = !_brightnessSetInProgress && brt >= 0 ? brt : null;
+        if (_brightnessSetInProgress && display is not null &&
+            _requestedBrightness.TryGetValue(display.Id, out int requested))
+            brt = requested;
 
-        RecalculateModeStatus(gopherOn, hdrOn, autoHdr, brt, cur, curDev.Name);
+        if (!_sceneInProgress && sceneDisplay is not null)
+            RecalculateModeStatus(gopherOn, sceneHdr, autoHdr,
+                sameDisplay ? brightness.Selected : brightness.Scene, cur, curDev.Name);
 
-        HdrStatus.Text       = hdrOn ? "ON"  : "OFF";
-        HdrStatus.Foreground = hdrOn ? (Brush)res["GoodBrush"] : (Brush)res["BadBrush"];
-        HdrBtn.Text          = hdrOn ? "Turn Off" : "Turn On";
-
-        // Software dim is an SDR-mode tool: when HDR turns on, the SDR Balance slider takes
-        // over, so drop any active dim effect and reset the reveal.
         _hdrOnLast = hdrOn;
-        if (hdrOn)
-        {
-            if (DimOverlay.Level > 0) DimOverlay.SetLevel(0);
-            _dimRevealed = false;
-        }
-        else
-        {
-            // HDR off: the Dim row shows whenever brightness is at 0, OR dimming is
-            // already active (e.g. set via the Stream Deck dim dial). Clearing on a
-            // brightness *raise* is handled in HandleBrightnessCommitted — NOT here — so a
-            // dial-set dim isn't wiped by a passive refresh.
-            _dimRevealed = brt == 0;
-        }
+        _dimRevealed = _canDim && !hdrOn && _lastKnownBrightness == 0 && brt == 0;
+        if (!_dimRevealed && DimOverlay.Level > 0) DimOverlay.SetLevel(0);
 
         // Suppress slider events for ALL layout/visibility/value changes below ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â
         // WPF can fire ValueChanged on Slider when Visibility goes CollapsedÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢Visible
@@ -859,11 +915,11 @@ public partial class PopupWindow : Window
         // HDR off  + brt slider        ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ 100   HDR off  + no slider          ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ 70
         // HDR on   + sdr + auto HDR    ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ 140   HDR on   + no sdr + auto HDR  ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ 100
         // HDR on   + sdr + no auto HDR ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ 100   HDR on   + no sdr + no auto   ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ 70
-        DisplayCard.Height = hdrOn
+        SetDisplayCardHeight(hdrOn
             ? (autoHdrVis == Visibility.Visible
                 ? (sdrVis == Visibility.Visible ? 140 : 100)
                 : (sdrVis == Visibility.Visible ? 100 : 70))
-            : (brtVis == Visibility.Visible ? (dimShow ? 140 : 100) : 70);
+            : (brtVis == Visibility.Visible ? (dimShow ? 140 : 100) : 70));
         LayoutCards();
 
         if (_brightnessCapturing)
@@ -885,9 +941,9 @@ public partial class PopupWindow : Window
         SdrDimLabel.Text    = HdrSliderService.IsSupported ? "SDR Balance" : "SDR Balance (not supported)";
 
         // SDR slider uses saved app value ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â see comment near CommitSdr for why.
-        if (sdrVis == Visibility.Visible)
+        if (sdrVis == Visibility.Visible && !_sdrCapturing)
         {
-            double saved = cfg.SdrBrightness;
+            double saved = ClampSdr(AppSettings.Current.GetSdrBrightness(display?.Id));
             SdrSlider.Value    = saved;
             SdrValueLabel.Text = $"{saved:F1}";
         }
@@ -964,7 +1020,9 @@ public partial class PopupWindow : Window
                 device2 = cfg.Device2Label,
                 device3 = cfg.Device3Label,
                 displayBrightness = brightness >= 0 ? brightness : (int?)null,
-                sdrBrightness = cfg.SdrBrightness,
+                sdrBrightness = ClampSdr(cfg.GetSdrBrightness(_display?.Id)),
+                displayId = _display?.Id,
+                dimAvailable = _canDim,
                 dim = DimOverlay.Level,
                 prayerStatus = _latestPrayerStatus,
                 prayerCountdown = _latestPrayerCountdown,
@@ -1104,20 +1162,24 @@ public partial class PopupWindow : Window
         }
     }
 
+    private DisplayMonitor? GetSceneDisplay()
+    {
+        var settings = AppSettings.Current;
+        string? id = settings.Couch.Active ? settings.Couch.Saved?.DisplayId :
+            settings.Morning.Active ? settings.Morning.Saved?.DisplayId : null;
+        return string.IsNullOrEmpty(id) ? _monitors.FirstOrDefault() : _monitors.Find(m => m.Id == id);
+    }
+
     private async Task RecalculateModeStatusFromRealState()
     {
+        RefreshDisplaySelection();
+        var display = GetSceneDisplay();
+        if (display is null) return;
         var curDev = AudioManager.GetCurrentDefault();
-        var hdrTask = Task.Run(() => HdrDetector.IsEnabled());
-        var brtTask = Task.Run(() => BrightnessService.Get());
-        var autoHdrTask = Task.Run(() => AutoHdrService.GetState());
-
-        RecalculateModeStatus(
-            GopherManager.IsRunning,
-            await hdrTask,
-            await autoHdrTask,
-            await brtTask,
-            curDev.Id,
-            curDev.Name);
+        bool hdrOn = HdrDetector.IsEnabled(display);
+        var autoHdr = AutoHdrService.GetState();
+        int brightness = await Task.Run(() => BrightnessService.Get(display));
+        RecalculateModeStatus(GopherManager.IsRunning, hdrOn, autoHdr, brightness, curDev.Id, curDev.Name);
     }
 
     private static bool SceneMatches(
@@ -1220,7 +1282,7 @@ public partial class PopupWindow : Window
             UpdateCouchButton();
             return;
         }
-        if (_sceneInProgress) return;              // ignore re-entrancy / overlap with Morning
+        if (_sceneInProgress || _hdrToggleInProgress || _brightnessSetInProgress || _sdrSetInProgress) return;
         _sceneInProgress  = true;
         _actionInProgress = true;                  // keep popup open during the toggle
         CouchModeStatus.Text = "...";
@@ -1267,7 +1329,7 @@ public partial class PopupWindow : Window
             UpdateMorningButton();
             return;
         }
-        if (_sceneInProgress) return;
+        if (_sceneInProgress || _hdrToggleInProgress || _brightnessSetInProgress || _sdrSetInProgress) return;
         _sceneInProgress  = true;
         _actionInProgress = true;
         MorningModeStatus.Text = "...";
@@ -1327,15 +1389,17 @@ public partial class PopupWindow : Window
     {
         Logger.Log($"{spec.Name} Mode: turning ON");
 
+        var display = HdrDetector.Primary();
         SceneSnapshot? snap = null;
         if (spec.SaveState)
         {
             snap = new SceneSnapshot
             {
                 GopherWasRunning = GopherManager.IsRunning,
-                HdrWasOn         = await Task.Run(() => HdrDetector.IsEnabled()),
+                DisplayId        = display?.Id ?? "",
+                HdrWasOn         = HdrDetector.IsEnabled(display),
                 AutoHdrWasOn     = await Task.Run(() => AutoHdrService.GetState()) == AutoHdrService.State.On,
-                PrevBrightness   = await Task.Run(() => BrightnessService.Get()),
+                PrevBrightness   = await Task.Run(() => BrightnessService.Get(display)),
                 PrevAudioId      = AudioManager.GetCurrentDefaultId(),
             };
             Logger.Log($"{spec.Name} Mode: saved state gopher={snap.GopherWasRunning} hdr={snap.HdrWasOn} " +
@@ -1345,7 +1409,7 @@ public partial class PopupWindow : Window
         if (spec.ManageGopher)
             GopherManager.EnsureRunning(spec.GopherOn);
 
-        await DriveHdrAndBrightness(spec.ManageHdr, spec.HdrOn, spec.ManageBrightness, spec.BrightnessTarget, spec.Name);
+        await DriveHdrAndBrightness(display?.Id, spec.ManageHdr, spec.HdrOn, spec.ManageBrightness, spec.BrightnessTarget);
 
         if (spec.ManageAutoHdr)
             await SetAutoHdrState(spec.AutoHdrOn, spec.Name);
@@ -1365,7 +1429,9 @@ public partial class PopupWindow : Window
         if (spec.ManageGopher)
             GopherManager.EnsureRunning(s.GopherWasRunning);
 
-        await DriveHdrAndBrightness(spec.ManageHdr, s.HdrWasOn, spec.ManageBrightness, s.PrevBrightness, $"{spec.Name} restore");
+        // Older snapshots predate display selection and restore against the primary.
+        string? displayId = string.IsNullOrEmpty(s.DisplayId) ? HdrDetector.Primary()?.Id : s.DisplayId;
+        await DriveHdrAndBrightness(displayId, spec.ManageHdr, s.HdrWasOn, spec.ManageBrightness, s.PrevBrightness);
 
         if (spec.ManageAutoHdr)
             await SetAutoHdrState(s.AutoHdrWasOn, spec.Name);
@@ -1381,29 +1447,17 @@ public partial class PopupWindow : Window
     // So: turning HDR OFF ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ flip HDR first, then write brightness; turning HDR ON ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ write
     // brightness first (still SDR), then flip HDR. (HDR-on Get still reads correctly, only
     // Set is affected, so the snapshot itself is reliable.)
-    private async Task DriveHdrAndBrightness(bool manageHdr, bool hdrTarget, bool manageBrt, int brtTarget, string ctx)
+    private async Task DriveHdrAndBrightness(string? displayId, bool manageHdr, bool hdrTarget,
+        bool manageBrightness, int brightness)
     {
-        if (manageBrt && brtTarget < 0) manageBrt = false;   // unknown brightness ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ skip
-
-        if (manageHdr && hdrTarget)
+        if (displayId is null) return;
+        if (manageHdr && !hdrTarget && !await SetHdrState(displayId, false)) return;
+        if (manageBrightness && brightness >= 0)
         {
-            if (manageBrt) await SetBrightnessLogged(brtTarget, ctx);
-            await SetHdrState(true);
+            if (brightness > 0 && DimOverlay.Level > 0) DimOverlay.SetLevel(0);
+            await Task.Run(() => BrightnessService.Set(displayId, brightness));
         }
-        else if (manageHdr && !hdrTarget)
-        {
-            await SetHdrState(false);
-            if (manageBrt) await SetBrightnessLogged(brtTarget, ctx);
-        }
-        else if (manageBrt)
-        {
-            await SetBrightnessLogged(brtTarget, ctx);   // HDR not managed ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â write in current mode
-        }
-    }
-
-    private static async Task SetBrightnessLogged(int percent, string ctx)
-    {
-        await Task.Run(() => BrightnessService.Set(percent));
+        if (manageHdr && hdrTarget) await SetHdrState(displayId, true);
     }
 
     // Drives Auto HDR to a target state (only if it differs). No-op when the registry
@@ -1417,23 +1471,30 @@ public partial class PopupWindow : Window
         await Task.Run(() => AutoHdrService.Toggle(st));
     }
 
-    // Drives HDR to a specific state via Win+Alt+B, but only if it isn't already there
-    // (avoids needless toggles). When turning HDR back ON, re-applies the saved SDR
-    // brightness ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â Windows resets the DWM SDR boost on every HDR session start
-    // (same fix as OnHdrClick).
-    private async Task SetHdrState(bool desired)
+    private async Task<bool> SetHdrState(string displayId, bool desired)
     {
-        bool on = await Task.Run(() => HdrDetector.IsEnabled());
-        if (on == desired) return;
+        var display = HdrDetector.Find(displayId);
+        if (display is null || !display.CanAddress) return false;
+        var state = HdrDetector.GetAdvancedColorState(display);
+        if (state.Enabled == desired) return true;
+        if (DimOverlay.Level > 0) DimOverlay.SetLevel(0);
+        if (!await Task.Run(() => HdrDetector.SetEnabled(displayId, desired))) return false;
 
-        SendHdrKeys();
-        await Task.Delay(700);
-
-        if (desired && HdrSliderService.IsSupported)
+        // The driver may recreate the display handle during the HDR transition.
+        for (int attempt = 0; attempt < 10; attempt++)
         {
-            double saved = ClampSdr(AppSettings.Current.SdrBrightness);
-            await Task.Run(() => HdrSliderService.Set(saved));
+            await Task.Delay(100);
+            var current = HdrDetector.Find(displayId);
+            if (current is null || HdrDetector.IsEnabled(current) != desired) continue;
+            if (desired)
+            {
+                double saved = ClampSdr(AppSettings.Current.GetSdrBrightness(displayId));
+                await Task.Run(() => HdrSliderService.Set(displayId, saved));
+            }
+            return true;
         }
+        Logger.Log($"HDR did not reach the requested state on {display.SourceName}");
+        return false;
     }
 
     private void ToggleCouch(string which)
@@ -1583,12 +1644,7 @@ public partial class PopupWindow : Window
     private void OnBrightnessChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_suppressSliders) return;
-        int pct = (int)Math.Round(e.NewValue);
-        _lastBrightnessCommand = pct;
-        _lastBrightnessCommandUtc = DateTimeOffset.UtcNow;
-        _lastKnownBrightness = pct;
-        BrightnessLabel.Text = $"{pct}%";
-        WriteSliderStatusJson(displayBrightness: pct);
+        BrightnessLabel.Text = $"{e.NewValue:F0}%";
     }
 
     private void OnBrightnessSliderDown(object sender, MouseButtonEventArgs e)
@@ -1611,72 +1667,47 @@ public partial class PopupWindow : Window
         if (!_brightnessCapturing) return;
         _brightnessCapturing = false;
         BrightnessSlider.ReleaseMouseCapture();
-        int pct = Math.Clamp((int)Math.Round(BrightnessSlider.Value), 0, 100);
-        _lastBrightnessCommand = pct;
-        _lastBrightnessCommandUtc = DateTimeOffset.UtcNow;
-        _lastKnownBrightness = pct;
-        WriteSliderStatusJson(displayBrightness: pct);
-        QueueBrightnessSet(pct);
-        HandleBrightnessCommitted(pct);
+        _ = ApplyBrightnessValue(BrightnessSlider.Value);
         e.Handled = true;
     }
 
     private async Task ApplyBrightnessDelta(double delta)
     {
-        int current = BrightnessSlider.Visibility == Visibility.Visible && BrightnessSlider.IsEnabled
-            ? (int)Math.Round(BrightnessSlider.Value)
-            : await Task.Run(() => BrightnessService.Get());
-        if (current < 0) current = 50;
-
+        if (_display is not { } display) return;
+        int current;
+        if (!_requestedBrightness.TryGetValue(display.Id, out current))
+            current = _lastKnownBrightness ?? await Task.Run(() => BrightnessService.Get(display));
+        if (current < 0 || _display?.Id != display.Id) return;
         await ApplyBrightnessValue(current + delta);
     }
 
     private Task ApplyBrightnessValue(double value)
     {
-        int pct = Math.Clamp((int)Math.Round(value), 0, 100);
-        _lastBrightnessCommand = pct;
-        _lastBrightnessCommandUtc = DateTimeOffset.UtcNow;
-        _lastKnownBrightness = pct;
-        WriteSliderStatusJson(displayBrightness: pct);
+        if (_sceneInProgress || _hdrToggleInProgress || _display is not { CanAddress: true } display ||
+            HdrDetector.IsEnabled(display)) return Task.CompletedTask;
+        if (_lastKnownBrightness is null && IsVisible && !BrightnessSlider.IsEnabled)
+            return Task.CompletedTask;
 
+        int pct = (int)Math.Round(Math.Clamp(value, 0, 100));
+        _lastKnownBrightness = null;
         _suppressSliders = true;
         BrightnessSlider.Value = pct;
         BrightnessLabel.Text = $"{pct}%";
         _suppressSliders = false;
 
-        QueueBrightnessSet(pct);
-        HandleBrightnessCommitted(pct);
+        if (pct > 0 && DimOverlay.Level > 0) DimOverlay.SetLevel(0);
+        _dimRevealed = false;
+        UpdateDimRow();
+        WriteSliderStatusJson(displayBrightness: pct, dim: DimOverlay.Level);
+        QueueBrightnessSet(display.Id, pct);
         return Task.CompletedTask;
-    }
-
-    // ── Software dim (compositor effect below the hardware brightness floor) ────
-
-    // Called whenever hardware brightness is committed. At 0 the Dim slider reveals
-    // immediately; above 0 any active dim is cleared (brightness is the master).
-    private void HandleBrightnessCommitted(int pct)
-    {
-        if (_hdrOnLast) return;   // dim is HDR-off only
-
-        if (pct <= 0)
-        {
-            if (!_dimRevealed) { _dimRevealed = true; UpdateDimRow(); }
-            return;
-        }
-
-        if (_dimRevealed || DimOverlay.Level > 0)
-        {
-            DimOverlay.SetLevel(0);
-            _dimRevealed = false;
-            UpdateDimRow();
-            WriteSliderStatusJson(dim: 0);
-        }
     }
 
     // Reflows just the Dim row + Display card height between full RefreshState passes.
     private void UpdateDimRow()
     {
         var cfg = AppSettings.Current;
-        bool dimShow = !_hdrOnLast && cfg.BrightnessSliderEnabled
+        bool dimShow = _canDim && !_hdrOnLast && cfg.BrightnessSliderEnabled
                        && (DimOverlay.Level > 0 || _dimRevealed);
         var vis = dimShow ? Visibility.Visible : Visibility.Collapsed;
 
@@ -1689,7 +1720,7 @@ public partial class PopupWindow : Window
         _suppressSliders = false;
 
         if (!_hdrOnLast)
-            DisplayCard.Height = cfg.BrightnessSliderEnabled ? (dimShow ? 140 : 100) : 70;
+            SetDisplayCardHeight(cfg.BrightnessSliderEnabled ? (dimShow ? 140 : 100) : 70);
         LayoutCards();
     }
 
@@ -1772,10 +1803,7 @@ public partial class PopupWindow : Window
     private void OnDimChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_suppressSliders) return;
-        int pct = (int)Math.Round(e.NewValue);
-        DimValueLabel.Text = $"{pct}%";
-        DimOverlay.SetLevel(pct);
-        WriteSliderStatusJson(dim: pct);
+        ApplyDimValue(e.NewValue, updateSlider: false);
     }
 
     private void OnDimSliderDown(object sender, MouseButtonEventArgs e)
@@ -1801,26 +1829,28 @@ public partial class PopupWindow : Window
         e.Handled = true;
     }
 
-    // Stream Deck Dim dial entry point: set software dimming directly, 0–100.
-    private Task ApplyDimValue(double value)
+    private void ApplyDimValue(double value, bool updateSlider = true)
     {
-        int pct = Math.Clamp((int)Math.Round(value), 0, 100);
-        if (pct > 0 && (_hdrOnLast || _lastKnownBrightness != 0))
+        int pct = (int)Math.Round(Math.Clamp(value, 0, 100));
+        if (pct > 0 && (!_canDim || !HdrDetector.HasSingleDisplay() || !_dimRevealed ||
+            _brightnessSetInProgress || _hdrToggleInProgress || _sceneInProgress ||
+            _lastKnownBrightness != 0 || HdrDetector.IsEnabled(_display)))
         {
-            Logger.Log($"Positive dim rejected by safety invariant: hdr={_hdrOnLast}, brightness={_lastKnownBrightness?.ToString() ?? "unknown"}");
-            return Task.CompletedTask;
+            Logger.Log("Dim ignored because a single SDR display at its brightness floor is required");
+            UpdateDimRow();
+            return;
         }
         DimOverlay.SetLevel(pct);
-        UpdateDimRow();
+        if (updateSlider) UpdateDimRow();
+        else DimValueLabel.Text = $"{pct}%";
         WriteSliderStatusJson(dim: pct);
-        return Task.CompletedTask;
     }
 
-    private void QueueBrightnessSet(int pct)
+    private void QueueBrightnessSet(string displayId, int pct)
     {
-        _pendingBrightnessSet = pct;
-        if (_brightnessSetInProgress) return;
-        _ = RunBrightnessSetQueueAsync();
+        _requestedBrightness[displayId] = pct;
+        _pendingBrightness[displayId] = pct;
+        if (!_brightnessSetInProgress) _ = RunBrightnessSetQueueAsync();
     }
 
     private async Task RunBrightnessSetQueueAsync()
@@ -1828,28 +1858,22 @@ public partial class PopupWindow : Window
         _brightnessSetInProgress = true;
         try
         {
-            while (_pendingBrightnessSet.HasValue)
+            while (_pendingBrightness.Count > 0)
             {
-                int pct = _pendingBrightnessSet.Value;
-                _pendingBrightnessSet = null;
-                await Task.Run(() => BrightnessService.Set(pct));
+                var (id, pct) = _pendingBrightness.First();
+                _pendingBrightness.Remove(id);
+                if (!await Task.Run(() => BrightnessService.Set(id, pct)))
+                    Logger.Log($"Could not set brightness on {id}");
             }
         }
         finally
         {
             _brightnessSetInProgress = false;
+            _requestedBrightness.Clear();
+            RefreshState();
         }
-
-        if (_pendingBrightnessSet.HasValue)
-        {
-            _ = RunBrightnessSetQueueAsync();
-            return;
-        }
-
-        RefreshState();
     }
 
-    // ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ SDR Balance slider ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬
     // ValueChanged: label only ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â HdrSliderService.Set called once on release.
 
     private void OnSdrChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -1884,32 +1908,17 @@ public partial class PopupWindow : Window
         e.Handled = true;
     }
 
-    private void CommitSdr()
-    {
-        double val = ClampSdr(Math.Round(SdrSlider.Value, 1));
-        Logger.Log($"CommitSdr: user-initiated, applying {val:F1}");
-        var cfg = AppSettings.Current;
-        cfg.SdrBrightness = val;
-        cfg.Save();
-        AppSettings.Invalidate();
-        _ = Task.Run(() => HdrSliderService.Set(val))
-            .ContinueWith(_ => Dispatcher.BeginInvoke(new Action(RefreshState)));
-    }
-
-    private async Task ApplySdrDelta(double delta)
-    {
-        var cfg = AppSettings.Current;
-        await ApplySdrValue(cfg.SdrBrightness + delta);
-    }
+    private void CommitSdr() => _ = ApplySdrValue(SdrSlider.Value);
 
     private Task ApplySdrValue(double value)
     {
-        var cfg = AppSettings.Current;
+        if (_sceneInProgress || _hdrToggleInProgress || _display is not { } display ||
+            !HdrSliderService.IsSupported || !HdrDetector.IsEnabled(display)) return Task.CompletedTask;
+
         double val = ClampSdr(Math.Round(value, 1));
-        Logger.Log($"StreamDeck SDR dial: applying {val:F1}");
-        cfg.SdrBrightness = val;
-        cfg.Save();
-        AppSettings.Invalidate();
+        var settings = AppSettings.Current;
+        settings.DisplaySdrBrightness[display.Id] = val;
+        settings.Save();
         WriteSliderStatusJson(sdrBrightness: val);
 
         _suppressSliders = true;
@@ -1917,15 +1926,9 @@ public partial class PopupWindow : Window
         SdrValueLabel.Text = $"{val:F1}";
         _suppressSliders = false;
 
-        QueueSdrSet(val);
+        _pendingSdr[display.Id] = val;
+        if (!_sdrSetInProgress) _ = RunSdrSetQueueAsync();
         return Task.CompletedTask;
-    }
-
-    private void QueueSdrSet(double val)
-    {
-        _pendingSdrSet = val;
-        if (_sdrSetInProgress) return;
-        _ = RunSdrSetQueueAsync();
     }
 
     private async Task RunSdrSetQueueAsync()
@@ -1933,26 +1936,19 @@ public partial class PopupWindow : Window
         _sdrSetInProgress = true;
         try
         {
-            while (_pendingSdrSet.HasValue)
+            while (_pendingSdr.Count > 0)
             {
-                double val = _pendingSdrSet.Value;
-                _pendingSdrSet = null;
-                if (HdrSliderService.IsSupported)
-                    await Task.Run(() => HdrSliderService.Set(val));
+                var (id, val) = _pendingSdr.First();
+                _pendingSdr.Remove(id);
+                if (!await Task.Run(() => HdrSliderService.Set(id, val)))
+                    Logger.Log($"Could not apply SDR Balance on {id}");
             }
         }
         finally
         {
             _sdrSetInProgress = false;
+            RefreshState();
         }
-
-        if (_pendingSdrSet.HasValue)
-        {
-            _ = RunSdrSetQueueAsync();
-            return;
-        }
-
-        RefreshState();
     }
 
     // ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ Settings toggle ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â animates MaxHeight only, window never resizes ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬
@@ -3040,7 +3036,8 @@ public partial class PopupWindow : Window
         "reconnect, or Windows audio device rename. Re-select the devices in settings.";
 
     private const string HelpHdr =
-        "Controls HDR/display-related features. " +
+        "Choose a display to control its brightness, HDR, and SDR Balance. " +
+        "Auto HDR applies across Windows. Software Dim is available with one active display. " +
         "Display Brightness uses monitor control/DDC-CI where supported. " +
         "If brightness control does not work, enable DDC/CI in the monitor menu, turn Eco Mode off, " +
         "and try disabling G-Sync/FreeSync/VRR or ELMB/ULMB/motion-blur reduction. " +
@@ -3510,22 +3507,4 @@ public partial class PopupWindow : Window
 
     // ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ HDR key send (Win + Alt + B) ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬
 
-    [DllImport("user32.dll")]
-    private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, nint dwExtraInfo);
-
-    private const uint KEYEVENTF_KEYUP = 0x0002;
-    private const byte VK_LWIN = 0x5B;
-    private const byte VK_MENU = 0x12;
-    private const byte VK_B    = 0x42;
-
-    private static void SendHdrKeys()
-    {
-        keybd_event(VK_LWIN, 0, 0, 0);
-        keybd_event(VK_MENU, 0, 0, 0);
-        keybd_event(VK_B,    0, 0, 0);
-        Thread.Sleep(50);
-        keybd_event(VK_B,    0, KEYEVENTF_KEYUP, 0);
-        keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
-        keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, 0);
-    }
 }

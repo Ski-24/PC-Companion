@@ -37,6 +37,8 @@ export type PcStatus = {
 	device1?: string;
 	device2?: string;
 	displayBrightness?: number | null;
+	displayId?: string | null;
+	dimAvailable?: boolean;
 	sdrBrightness?: number;
 	dim?: number;
 	prayerStatus?: string;
