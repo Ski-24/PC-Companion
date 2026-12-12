@@ -168,7 +168,7 @@ public partial class App
         Logger.Log("PC Companion exiting.");
         _shuttingDown = true;
         // Never leave the desktop compositor color effect active after the app exits.
-        DimOverlay.Shutdown();
+        _popup?.ShutdownDimmer();
         // Unblock the pipe server's WaitForConnection so the thread can exit promptly.
         try { using var c = new NamedPipeClientStream(".", PipeName, PipeDirection.Out); c.Connect(100); }
         catch { /* best-effort */ }
