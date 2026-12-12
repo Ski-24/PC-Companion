@@ -66,10 +66,6 @@ static class HdrDetector
 
     public static DisplayMonitor? Primary() => GetMonitors().FirstOrDefault();
 
-    // Check physical paths as well as desktop sources because cloned monitors share a source.
-    public static bool HasSingleDisplay() =>
-        System.Windows.Forms.Screen.AllScreens.Length == 1 && QueryPaths().Length == 1;
-
     public static bool IsEnabled() => IsEnabled(Primary());
 
     public static bool IsEnabled(DisplayMonitor? monitor) => GetAdvancedColorState(monitor).Enabled;

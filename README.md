@@ -49,9 +49,9 @@ Every card has an in-app **( ? ) Help** button; the descriptions below mirror it
     DDC/CI entirely.
   - **SDR Balance** adjusts SDR-content brightness while HDR is on. It's app-controlled and
     may not *exactly* mirror the Windows Settings slider.
-  - **Dim** is available with one active display. With HDR off, set **Display Brightness**
-    to **0** to reveal the slider. Raising brightness, turning on HDR, or connecting
-    another display clears the software dimming effect.
+  - **Desktop Dim** appears when the selected display is in SDR and its brightness reaches
+    **0%**. The effect dims all screens. Raising the selected display's brightness, enabling
+    HDR on it, switching displays, or changing which displays are connected clears the effect.
 
 - **Prayer Times** — next prayer name + live countdown. It counts down to the **adhan**
   (call to prayer) first; once the adhan passes it counts down to that prayer's **iqama**.

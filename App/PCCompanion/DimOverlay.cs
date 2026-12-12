@@ -26,41 +26,45 @@ static class DimOverlay
     public static int Level => _level;
 
     /// <summary>Sets software dimming across the entire composed desktop.</summary>
-    public static void SetLevel(int percent)
+    public static bool SetLevel(int percent)
     {
         lock (Sync)
         {
-            _level = Math.Clamp(percent, 0, 100);
-
+            int level = Math.Clamp(percent, 0, 100);
             // Do not start the magnification runtime just to apply an identity effect.
-            if (_level == 0 && !_initialized) return;
-            if (!EnsureInitialized()) return;
+            if (level == 0 && !_initialized) return true;
+            if (!EnsureInitialized()) return false;
 
-            MagColorEffect effect = _level == 0
+            MagColorEffect effect = level == 0
                 ? CloneEffect(_originalEffect)
-                : ScaleOutput(_originalEffect, 1.0f - (_level / 100.0f * MaxDim));
+                : ScaleOutput(_originalEffect, 1.0f - (level / 100.0f * MaxDim));
 
-            if (!MagSetFullscreenColorEffect(ref effect) && !_failureLogged)
+            if (!MagSetFullscreenColorEffect(ref effect))
             {
-                _failureLogged = true;
-                Logger.Log($"Dim compositor effect failed (Win32 {Marshal.GetLastWin32Error()}).");
+                if (!_failureLogged)
+                {
+                    _failureLogged = true;
+                    Logger.Log($"Dim compositor effect failed (Win32 {Marshal.GetLastWin32Error()}).");
+                }
+                return false;
             }
+            _level = level;
+            _failureLogged = false;
+            return true;
         }
     }
 
     /// <summary>Restores the desktop color effect that existed before dimming.</summary>
-    public static void Reset()
+    public static void Reset() => SetLevel(0);
+
+    public static void Shutdown()
     {
         lock (Sync)
         {
-            _level = 0;
             if (!_initialized) return;
-
-            var original = CloneEffect(_originalEffect);
-            MagSetFullscreenColorEffect(ref original);
+            SetLevel(0);
             MagUninitialize();
             _initialized = false;
-            _failureLogged = false;
         }
     }
 
