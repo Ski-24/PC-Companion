@@ -475,8 +475,7 @@ public partial class PopupWindow : Window
         double winH = Math.Min(DesignHeight, wa.Height - edgeMargin);
         Height = winH;
 
-        // Horizontal: bottom-right corner; the Math.Max only bites on an absurdly narrow
-        // monitor (never at 420 DIP wide on a real display), keeping it on-screen.
+        // Keep the popup's right edge inset from the edge of the active monitor.
         Left = Math.Max(wa.Left + edgeMargin, wa.Right - Width - rightMargin);
 
         // Vertical: window bottom = bottomGap above the taskbar, so the bottom-aligned

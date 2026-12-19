@@ -1,8 +1,9 @@
 <Window x:Class="PCCompanion.PopupWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Width="420" Height="1040"
+        Width="404" Height="1040"
         WindowStyle="None"
+        ResizeMode="NoResize"
         AllowsTransparency="True"
         Background="Transparent"
         ShowInTaskbar="False"
@@ -10,13 +11,13 @@
         TextOptions.TextFormattingMode="Display">
 
     <!--
-        Window is ALWAYS 580px tall and never resizes.
-        The Border grows/shrinks via SettingsPanel.MaxHeight animation only.
-        Transparent pixels above the Border are click-through (layered window),
-        so Deactivated fires correctly when the user clicks away.
+        The frame grows upward as the settings panel opens. Its fixed width keeps
+        the background close to the cards even if Windows arranges a wider host.
     -->
     <Border x:Name="PopupBorder"
-            CornerRadius="32"
+            Width="404"
+            HorizontalAlignment="Right"
+            CornerRadius="24"
             Background="{DynamicResource BgBrush}"
             VerticalAlignment="Bottom">
         <!-- Responsive safeguard: inert on displays large enough for the normal popup
@@ -28,8 +29,7 @@
                       HorizontalScrollBarVisibility="Disabled">
             <!-- Slim, rounded, theme-matching scrollbar. Scoped here (implicit styles in
                  ScrollViewer.Resources) so only this popup's scrollbar is affected. Inset
-                 via Margin so the thumb sits inside the rounded Border, never poking past
-                 the 32px corner curve. Purely cosmetic — scroll behavior is unchanged. -->
+                 via Margin so the thumb sits inside the rounded Border. -->
             <ScrollViewer.Resources>
                 <!-- Transparent, click-through page regions (track-click paging still works) -->
                 <Style x:Key="ScrollPageButton" TargetType="RepeatButton">
@@ -69,7 +69,7 @@
                 <Style TargetType="ScrollBar">
                     <Setter Property="OverridesDefaultStyle" Value="True"/>
                     <Setter Property="Width" Value="7"/>
-                    <Setter Property="Margin" Value="0,20,8,20"/>
+                    <Setter Property="Margin" Value="0,20,3,20"/>
                     <Setter Property="Background" Value="Transparent"/>
                     <Setter Property="Template">
                         <Setter.Value>
@@ -94,7 +94,7 @@
                     </Setter>
                 </Style>
             </ScrollViewer.Resources>
-        <StackPanel>
+        <StackPanel Width="394" HorizontalAlignment="Left">
 
             <!-- ── Update banner: hidden until a newer release is found (TrayManager startup
                  check → ShowUpdateAvailable). Click anywhere to download + install; the ✕
@@ -103,7 +103,7 @@
                  readable in every theme — the light themes' green washed the text out. -->
             <Border x:Name="UpdateBanner"
                     Visibility="Collapsed"
-                    Margin="18,14,18,0" Height="42" CornerRadius="16"
+                    Margin="5,14,5,0" Height="42" CornerRadius="16"
                     Background="#15803D"
                     Cursor="Hand"
                     MouseLeftButtonDown="OnUpdateBannerClick">
@@ -180,7 +180,10 @@
             </Popup>
 
             <!-- ── Main area: cards + settings toggle (height set dynamically by LayoutCards) ── -->
-            <Canvas x:Name="CardsCanvas" Width="420" Height="344">
+            <!-- The two 420-DIP canvases share the original control coordinates.
+                 Trim their empty 13-DIP edges to fit the 394-DIP scrolling viewport. -->
+            <Canvas x:Name="CardsCanvas" Width="420" Height="344"
+                    Margin="-13,0" HorizontalAlignment="Center">
 
                 <!-- Branding header: goblin logo + title (Edit button = EditModeBtn below, drawn on top) -->
                 <Border Canvas.Left="18" Canvas.Top="14"
@@ -634,6 +637,7 @@
                  so the cards move up and settings reveal underneath — no HWND resize. -->
             <Canvas x:Name="SettingsPanel"
                     Width="420" Height="1300"
+                    Margin="-13,0" HorizontalAlignment="Center"
                     MaxHeight="0"
                     ClipToBounds="True"/>
 
