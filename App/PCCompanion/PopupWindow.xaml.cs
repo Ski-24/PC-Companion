@@ -124,6 +124,7 @@ public partial class PopupWindow : Window
         ["Audio"]   = 70,
         ["Display"] = 100,
         ["Prayer"]  = 80,
+        ["MoveApps"] = 106,
     };
     private Dictionary<string, Border> _cardBorders = null!;
 
@@ -152,8 +153,10 @@ public partial class PopupWindow : Window
             ["Audio"]   = AudioCard,
             ["Display"] = DisplayCard,
             ["Prayer"]  = PrayerCard,
+            ["MoveApps"] = MoveAppsCard,
         };
         LayoutCards();
+        InitializeMoveAppsCard();
 
         _suppressSliders = true;
         SdrSlider.Value = AppSettings.Current.SdrBrightness;
@@ -213,6 +216,7 @@ public partial class PopupWindow : Window
         // P/Invoke (QueryDisplayConfig) and is safe to call on the UI thread.
         RefreshDisplaySelection();
         UpdateHdrAvailability(HdrDetector.GetAdvancedColorState(_display));
+        RefreshMoveAppsWhenVisible();
         Show();
         Activate();
         RefreshState();
@@ -518,6 +522,7 @@ public partial class PopupWindow : Window
         if (IsVisible) { InstallMouseHook(); return; }
         RemoveMouseHook();
         _autoHideTimer.Stop();
+        _nextAppTimer.Stop();
         HideHelp();
         UpdateNotesPopup.IsOpen = false;   // don't leave the "What's new" popup floating after hide
 
@@ -555,7 +560,11 @@ public partial class PopupWindow : Window
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
         => Dispatcher.BeginInvoke(() =>
         {
-            if (IsVisible) PositionWindow();
+            if (IsVisible)
+            {
+                PositionWindow();
+                RefreshMoveAppsWhenVisible();
+            }
             RefreshState();
         });
 
@@ -3059,6 +3068,10 @@ public partial class PopupWindow : Window
         AttachHelp(AudioHelp,  HelpAudio);
         AttachHelp(HdrHelp,    HelpHdr);
         AttachHelp(PrayerHelp, HelpPrayer);
+        AttachHelp(MoveAppsHelp,
+            "Click Next to browse apps with windows outside the second monitor. " +
+            "Click Move or double-click Next to send the app shown to that monitor. " +
+            "Browser tabs travel with their windows.");
 
         HelpPopupBorder.MouseEnter += (_, _) => _helpHideTimer?.Stop();
         HelpPopupBorder.MouseLeave += (_, _) => StartHelpHideDelay();
@@ -3124,12 +3137,14 @@ public partial class PopupWindow : Window
     private void EnterEditMode()
     {
         _editMode = true;
+        _nextAppTimer.Stop();
+        UpdateMoveAppsControls();
         EditModeText.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
         EditModeText.Text = "Done";
         HideHelp();
 
         // ? buttons are irrelevant and distracting in edit mode
-        foreach (var hb in new[] { GopherHelp, AudioHelp, HdrHelp, PrayerHelp })
+        foreach (var hb in new[] { GopherHelp, AudioHelp, HdrHelp, PrayerHelp, MoveAppsHelp })
             hb.Visibility = Visibility.Collapsed;
 
         LayoutCardsForEdit();    // show ALL cards (including hidden ones, to allow restoring)
@@ -3143,11 +3158,12 @@ public partial class PopupWindow : Window
         EditModeText.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
         EditModeText.Text = "Edit";
 
-        foreach (var hb in new[] { GopherHelp, AudioHelp, HdrHelp, PrayerHelp })
+        foreach (var hb in new[] { GopherHelp, AudioHelp, HdrHelp, PrayerHelp, MoveAppsHelp })
             hb.Visibility = Visibility.Visible;
 
         RemoveEditOverlays();
         SetActionBtnOpacity(1.0);
+        RefreshMoveAppsWhenVisible();
         LayoutCards();  // restore proper layout ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â collapses hidden cards
     }
 
@@ -3180,6 +3196,7 @@ public partial class PopupWindow : Window
         "Audio"   => (240, 22),
         "Display" => (240, 15),
         "Prayer"  => (150, 27),
+        "MoveApps" => (224, 22),
         _         => (240, 22),
     };
 

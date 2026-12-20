@@ -92,6 +92,7 @@ class AppSettings
         new CardConfig { Id = "Audio",   Visible = true  },
         new CardConfig { Id = "Display", Visible = true  },
         new CardConfig { Id = "Prayer",  Visible = true  },
+        new CardConfig { Id = "MoveApps", Visible = true },
     };
 
     private static readonly string _path = Path.Combine(AppPaths.Config, "settings.json");

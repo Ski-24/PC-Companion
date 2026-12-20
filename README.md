@@ -9,7 +9,7 @@
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](#license)
 
 A lightweight Windows system-tray companion app (WPF, .NET 8). Left-click the tray icon
-to open a popup that anchors above the taskbar, with four feature cards plus two one-tap
+to open a popup that anchors above the taskbar, with five feature cards plus two one-tap
 "scene" buttons — and an optional Stream Deck plugin to drive it all from your deck.
 
 <p align="center">
@@ -53,6 +53,11 @@ Every card has an in-app **( ? ) Help** button; the descriptions below mirror it
     Each display in Extend mode keeps its own dim level while you switch between displays.
     Raising a display's brightness or enabling HDR clears its dim. Some exclusive fullscreen
     or hardware-overlay video surfaces can bypass the per-display effect.
+
+- **Move Apps** — sends the app shown on the card to the second monitor in Extend mode.
+  Click **Next** to cycle through apps with windows outside that monitor. Click **Move** or
+  double-click **Next** to move the displayed app's windows together. Tabs travel with their
+  browser windows. Use **Next** to skip your game, and the card will advance after a successful move.
 
 - **Prayer Times** — next prayer name + live countdown. It counts down to the **adhan**
   (call to prayer) first; once the adhan passes it counts down to that prayer's **iqama**.

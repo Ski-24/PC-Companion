@@ -534,6 +534,73 @@
                     </Canvas>
                 </Border>
 
+                <Border x:Name="MoveAppsCard" Canvas.Left="18" Width="384" Height="106"
+                        CornerRadius="24" Background="{DynamicResource CardBrush}">
+                    <Border.Resources>
+                        <Style TargetType="Button">
+                            <Setter Property="Background" Value="{DynamicResource BtnBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+                            <Setter Property="BorderBrush" Value="Transparent"/>
+                            <Setter Property="FontWeight" Value="Bold"/>
+                            <Setter Property="Cursor" Value="Hand"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="Pill" Background="{TemplateBinding Background}"
+                                                BorderBrush="{TemplateBinding BorderBrush}"
+                                                BorderThickness="1" CornerRadius="16">
+                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Pill" Property="BorderBrush" Value="{DynamicResource DimBrush}"/>
+                                            </Trigger>
+                                            <Trigger Property="IsPressed" Value="True">
+                                                <Setter TargetName="Pill" Property="Opacity" Value="0.75"/>
+                                            </Trigger>
+                                            <Trigger Property="IsEnabled" Value="False">
+                                                <Setter TargetName="Pill" Property="Opacity" Value="0.45"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </Border.Resources>
+                    <Canvas>
+                        <TextBlock Canvas.Left="24" Canvas.Top="23" Text="&#xE7F4;"
+                                   FontFamily="Segoe MDL2 Assets" FontSize="23"
+                                   Foreground="{DynamicResource TextBrush}"/>
+                        <TextBlock Canvas.Left="74" Canvas.Top="14" Text="Move Apps"
+                                   FontSize="17" FontWeight="Bold"
+                                   Foreground="{DynamicResource TextBrush}"/>
+                        <TextBlock x:Name="MoveAppsSelection" Canvas.Left="74" Canvas.Top="40" Width="142"
+                                   TextTrimming="CharacterEllipsis" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextBrush}"/>
+                        <Border x:Name="MoveAppsHelp" Canvas.Left="224" Canvas.Top="22"
+                                Width="26" Height="26" CornerRadius="13" Cursor="Hand"
+                                Background="{DynamicResource BtnBrush}">
+                            <TextBlock Text="?" FontSize="15" FontWeight="Bold"
+                                       Foreground="{DynamicResource TextBrush}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <Button x:Name="NextAppButton" Canvas.Left="258" Canvas.Top="19" Width="50" Height="32"
+                                Content="Next" Click="OnNextAppClick"
+                                PreviewMouseLeftButtonDown="OnNextAppMouseDown"
+                                PreviewMouseLeftButtonUp="OnNextAppMouseUp"
+                                ToolTip="Click for the next app. Double-click to move the app shown."
+                                AutomationProperties.Name="Next app"/>
+                        <Button x:Name="MoveAppButton" Canvas.Left="315" Canvas.Top="19" Width="52" Height="32"
+                                Content="Move" Click="OnMoveAppClick" AutomationProperties.Name="Move selected app"/>
+                        <TextBlock x:Name="MoveAppsDestination" Canvas.Left="74" Canvas.Top="64" Width="291"
+                                   TextTrimming="CharacterEllipsis" FontSize="12"
+                                   Foreground="{DynamicResource TextBrush}" Opacity="0.77"/>
+                        <TextBlock x:Name="MoveAppsFeedback" Canvas.Left="74" Canvas.Top="83" Width="291"
+                                   TextTrimming="CharacterEllipsis" FontSize="11"
+                                   Foreground="{DynamicResource TextBrush}" Opacity="0.68"/>
+                    </Canvas>
+                </Border>
+
                 <!-- Edit mode toggle — top-right, styled like the action buttons -->
                 <Border x:Name="EditModeBtn"
                         Canvas.Left="294" Canvas.Top="19"

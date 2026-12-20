@@ -7,6 +7,7 @@ namespace PCCompanion;
 internal sealed record DisplayMonitor(string Id, string SourceName, string Name, nint Handle,
     bool IsPrimary, bool IsMirrored, DisplayTarget? Target, System.Drawing.Rectangle Bounds)
 {
+    public System.Drawing.Rectangle WorkArea { get; init; }
     public bool CanAddress => !IsMirrored && Target.HasValue && Id != SourceName;
 
     public string Label => $"{SourceName.Split("DISPLAY")[^1]} · {Name}" +
@@ -22,14 +23,17 @@ static class HdrDetector
 
     public static List<DisplayMonitor> GetMonitors()
     {
-        var sources = new List<(nint Handle, string Name, bool Primary, System.Drawing.Rectangle Bounds)>();
+        var sources = new List<(nint Handle, string Name, bool Primary,
+            System.Drawing.Rectangle Bounds, System.Drawing.Rectangle WorkArea)>();
         EnumDisplayMonitors(0, 0, (handle, _, _, _) =>
         {
             var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
             if (GetMonitorInfo(handle, ref info))
                 sources.Add((handle, info.DeviceName, (info.Flags & 1) != 0,
                     System.Drawing.Rectangle.FromLTRB(info.Monitor.Left, info.Monitor.Top,
-                        info.Monitor.Right, info.Monitor.Bottom)));
+                        info.Monitor.Right, info.Monitor.Bottom),
+                    System.Drawing.Rectangle.FromLTRB(info.Work.Left, info.Work.Top,
+                        info.Work.Right, info.Work.Bottom)));
             return true;
         }, 0);
 
@@ -51,14 +55,14 @@ static class HdrDetector
             var matches = paths.Where(path => path.Source == source.Name).ToArray();
             if (matches.Length == 0)
                 return new DisplayMonitor(source.Name, source.Name, "Display",
-                    source.Handle, source.Primary, false, null, source.Bounds);
+                    source.Handle, source.Primary, false, null, source.Bounds) { WorkArea = source.WorkArea };
             var match = matches[0];
             string id = matches.Length == 1 && !string.IsNullOrWhiteSpace(match.Name.DevicePath)
                 ? match.Name.DevicePath : source.Name;
             string name = matches.Length > 1 ? "Displays" :
                 string.IsNullOrWhiteSpace(match.Name.FriendlyName) ? "Display" : match.Name.FriendlyName;
             return new DisplayMonitor(id, source.Name, name, source.Handle, source.Primary,
-                matches.Length > 1, match.Target, source.Bounds);
+                matches.Length > 1, match.Target, source.Bounds) { WorkArea = source.WorkArea };
         }).OrderByDescending(monitor => monitor.IsPrimary)
           .ThenBy(monitor => monitor.SourceName, StringComparer.OrdinalIgnoreCase).ToList();
     }
