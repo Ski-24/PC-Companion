@@ -2,9 +2,9 @@
 	"$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
 	"UUID": "com.abdulla.pccompanion",
 	"Name": "PC Companion",
-	"Version": "0.1.0.2",
+	"Version": "0.1.0.3",
 	"Author": "Abdulla",
-	"Description": "Trigger PC Companion controls (popup, Gopher360, audio switch, HDR, Auto HDR, couch mode) from your Stream Deck.",
+	"Description": "Open PC Companion, move apps between displays, and control audio, HDR, and more from your Stream Deck.",
 	"Category": "PC Companion",
 	"CategoryIcon": "imgs/plugin/category-icon",
 	"Icon": "imgs/plugin/marketplace",
@@ -34,6 +34,22 @@
 			"States": [
 				{
 					"Image": "imgs/actions/show-popup/key",
+					"TitleAlignment": "bottom"
+				}
+			]
+		},
+		{
+			"Name": "Move Apps",
+			"UUID": "com.abdulla.pccompanion.move-apps",
+			"Icon": "imgs/actions/move-apps/icon",
+			"Tooltip": "Press once for the next app. Press twice to move the app shown to the second monitor.",
+			"Controllers": ["Keypad"],
+			"PropertyInspectorPath": "ui/exe-path.html",
+			"SupportedInMultiActions": false,
+			"States": [
+				{
+					"Image": "imgs/actions/move-apps/key",
+					"Title": "Move Apps",
 					"TitleAlignment": "bottom"
 				}
 			]

@@ -1,6 +1,7 @@
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Windows;
 
@@ -10,6 +11,7 @@ public partial class App
 {
     private const string MutexName = "PCCompanion_SingleInstance";
     private const string PipeName  = "PCCompanion_CmdPipe";
+    private static readonly JsonSerializerOptions PipeJsonOptions = new(JsonSerializerDefaults.Web);
 
     private Mutex? _mutex;
     private TrayManager? _tray;
@@ -115,13 +117,22 @@ public partial class App
             try
             {
                 using var server = new NamedPipeServerStream(
-                    PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.None);
+                    PipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.CurrentUserOnly);
                 server.WaitForConnection();
 
                 string? cmd;
                 // leaveOpen so disposing the reader doesn't pre-empt our explicit Disconnect.
                 using (var reader = new StreamReader(server, System.Text.Encoding.UTF8, false, 1024, leaveOpen: true))
                     cmd = reader.ReadLine();
+
+                if (cmd?.StartsWith(PopupWindow.MoveAppsKeyPrefix, StringComparison.Ordinal) == true && _popup is { } popup)
+                {
+                    var reply = Dispatcher.InvokeAsync(() => popup.HandleMoveAppsKeyCommand(cmd))
+                        .Task.Unwrap().GetAwaiter().GetResult();
+                    using var writer = new StreamWriter(server, leaveOpen: true);
+                    writer.WriteLine(JsonSerializer.Serialize(reply, PipeJsonOptions));
+                    continue;
+                }
 
                 // CRITICAL: explicitly tear down this connection before recreating the
                 // server. Without it the client's buffered message stays re-readable and

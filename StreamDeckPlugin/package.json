@@ -1,7 +1,7 @@
 {
 	"name": "com.abdulla.pccompanion",
-	"version": "0.1.0.2",
-	"description": "Control PC Companion (HDR, Auto HDR, Gopher360, audio, couch mode, popup) from Stream Deck.",
+	"version": "0.1.0.3",
+	"description": "Open PC Companion, move apps between displays, and control audio, HDR, and more from Stream Deck.",
 	"type": "module",
 	"scripts": {
 		"build": "rollup -c",

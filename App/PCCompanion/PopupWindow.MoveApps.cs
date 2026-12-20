@@ -6,11 +6,15 @@ namespace PCCompanion;
 
 public partial class PopupWindow
 {
+    internal const string MoveAppsKeyPrefix = "move-apps:";
+    internal sealed record MoveAppsKeyState(string? App, string? Selection, bool HasDestination, bool Moved);
+
     private DispatcherTimer _nextAppTimer = null!;
     private MoveAppsSnapshot _moveApps = new(null, []);
     private int _moveAppIndex;
     private bool _movingApp;
     private bool _nextClickFromMouse;
+    private string _moveAppSelectionToken = "";
 
     private MovableApp? SelectedMoveApp => _moveApps.Apps.Count == 0 ? null : _moveApps.Apps[_moveAppIndex];
 
@@ -39,6 +43,8 @@ public partial class PopupWindow
 
     private void RefreshMoveApps(string? preferredExecutable, bool cycle = false, string? feedback = null)
     {
+        var previous = SelectedMoveApp;
+        var previousDestination = _moveApps.Destination;
         _moveApps = AppWindowMover.GetSnapshot();
         int count = _moveApps.Apps.Count;
         int preferredIndex = _moveApps.Apps.FindIndex(app =>
@@ -49,6 +55,11 @@ public partial class PopupWindow
             _moveAppIndex = (preferredIndex + (cycle ? 1 : 0)) % count;
         else
             _moveAppIndex %= count;
+
+        if (!string.Equals(previous?.Executable, SelectedMoveApp?.Executable, StringComparison.OrdinalIgnoreCase) ||
+            previousDestination?.Id != _moveApps.Destination?.Id ||
+            previousDestination?.Handle != _moveApps.Destination?.Handle)
+            _moveAppSelectionToken = Guid.NewGuid().ToString("N");
 
         UpdateMoveAppsControls(feedback);
     }
@@ -112,15 +123,43 @@ public partial class PopupWindow
         await MoveSelectedAppAsync();
     }
 
-    private async Task MoveSelectedAppAsync()
+    internal async Task<MoveAppsKeyState> HandleMoveAppsKeyCommand(string command)
     {
-        if (_editMode || _movingApp || !IsVisible ||
-            SelectedMoveApp is not { } app || _moveApps.Destination is not { } destination) return;
+        bool moved = false;
+        if (!_movingApp && !_editMode)
+        {
+            string action = command[MoveAppsKeyPrefix.Length..];
+            if (action == "next")
+            {
+                _nextAppTimer.Stop();
+                RefreshMoveApps(SelectedMoveApp?.Executable, cycle: true);
+            }
+            else if (action == "status")
+            {
+                if (!_nextAppTimer.IsEnabled)
+                    RefreshMoveApps(SelectedMoveApp?.Executable, feedback: MoveAppsFeedback.Text);
+            }
+            else if (SelectedMoveApp is not null && action == "move:" + _moveAppSelectionToken)
+            {
+                _nextAppTimer.Stop();
+                moved = await MoveSelectedAppAsync();
+            }
+        }
+
+        return new(SelectedMoveApp?.Name, SelectedMoveApp is null ? null : _moveAppSelectionToken,
+            _moveApps.Destination is not null, moved);
+    }
+
+    private async Task<bool> MoveSelectedAppAsync()
+    {
+        if (_editMode || _movingApp ||
+            SelectedMoveApp is not { } app || _moveApps.Destination is not { } destination) return false;
 
         _movingApp = true;
         UpdateMoveAppsControls($"Moving {app.Name}…");
         string? next = app.Executable;
         string feedback;
+        bool success = false;
         try
         {
             var result = await AppWindowMover.MoveAsync(app.Executable, destination);
@@ -130,6 +169,7 @@ public partial class PopupWindow
                 feedback = $"{app.Name} has no windows left to move.";
             else if (result.Moved == result.Requested)
             {
+                success = true;
                 int nextIndex = (_moveAppIndex + 1) % _moveApps.Apps.Count;
                 next = _moveApps.Apps[nextIndex].Executable;
                 feedback = $"Moved {WindowCount(result.Moved)} for {app.Name}";
@@ -145,5 +185,6 @@ public partial class PopupWindow
         finally { _movingApp = false; }
 
         RefreshMoveApps(next, feedback: feedback);
+        return success;
     }
 }

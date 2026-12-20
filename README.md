@@ -115,14 +115,20 @@ work (HDR, audio, Gopher360, modes…). Keys show live status read from the app.
   <img src="docs/screenshots/streamdeck.png" alt="PC Companion actions on a Stream Deck" width="430">
 </p>
 
-- **Keypad actions:** Show Popup, Toggle Gopher360, Switch Audio, Prayer, Toggle HDR,
+- **Keypad actions:** Show Popup, Move Apps, Toggle Gopher360, Switch Audio, Prayer, Toggle HDR,
   Toggle Auto HDR, Toggle Couch Mode, Toggle Morning Mode
 - **Stream Deck + dials:** Display Brightness, SDR Balance, Dim (software dim below the
   hardware floor; rotate to set 0–100%, push to open the popup)
 
+Add **Move Apps** under **PC Companion** in Stream Deck. Leave the key's title blank so it
+can show the selected app.
+Press once to browse, or press twice within half a second to move the displayed app's windows
+to the second monitor. The panel and key share the same selection, and the key works with the
+panel closed.
+
 **Install it** via the installer checkbox above (recommended). The installer copies the
 plugin to `%AppData%\Elgato\StreamDeck\Plugins\com.abdulla.pccompanion.sdPlugin`, detects
-an existing copy (offering repair/skip), and only ever touches its own plugin folder. By
+an existing copy (offering repair/skip), and refreshes existing copies during automatic updates. By
 default each action points at the installed `%LocalAppData%\PC Companion\PCCompanion.exe`,
 so there's nothing to configure — the per-action **EXE path** field is only needed if you
 installed the app somewhere custom. Restart the Stream Deck app if the actions don't appear.

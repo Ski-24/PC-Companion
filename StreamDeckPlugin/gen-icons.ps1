@@ -43,6 +43,14 @@ function Draw-Symbol($g, [string]$name, [float]$s, [string]$accent) {
 			$g.DrawLine($p, $s*.42, $s*.68, $s*.50, $s*.55)
 			$g.DrawLine($p, $s*.58, $s*.68, $s*.50, $s*.55)
 		}
+		"move-apps" {
+			$g.DrawRectangle($p, $s*.51, $s*.20, $s*.31, $s*.28)
+			$g.DrawLine($p, $s*.665, $s*.48, $s*.665, $s*.57)
+			$g.DrawLine($p, $s*.58, $s*.57, $s*.75, $s*.57)
+			$g.DrawLine($p, $s*.18, $s*.34, $s*.62, $s*.34)
+			$g.DrawLine($p, $s*.53, $s*.25, $s*.62, $s*.34)
+			$g.DrawLine($p, $s*.53, $s*.43, $s*.62, $s*.34)
+		}
 		"toggle-gopher" {
 			$g.DrawEllipse($p, $s*.26, $s*.30, $s*.48, $s*.28)
 			$g.DrawLine($p, $s*.36, $s*.44, $s*.48, $s*.44)
@@ -127,7 +135,10 @@ function New-Image([string]$path, [int]$size, [string]$name, [string]$label, [st
 	$g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
 	$g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
 
-	if ($name -like "dial-*") {
+	if ($name -eq "move-apps" -and -not $key) {
+		$g.Clear([System.Drawing.Color]::Transparent)
+		Draw-Symbol $g $name $size "#FFFFFF"
+	} elseif ($name -like "dial-*") {
 		# Transparent background, glyph only — like the Elgato standard dial icons,
 		# so it blends into the circular dial area instead of showing a square.
 		$g.Clear([System.Drawing.Color]::Transparent)
@@ -150,6 +161,7 @@ function New-Image([string]$path, [int]$size, [string]$name, [string]$label, [st
 
 $actions = @{
 	"show-popup"          = @{ Label = "POP"; Accent = "#00D1FF" }
+	"move-apps"           = @{ Label = ""; Accent = "#00D1FF" }
 	"toggle-gopher"       = @{ Label = "G360"; Accent = "#5BE37D" }
 	"switch-audio"        = @{ Label = "AUDIO"; Accent = "#FFD23F" }
 	"prayer"              = @{ Label = "PRAY"; Accent = "#F8D878" }

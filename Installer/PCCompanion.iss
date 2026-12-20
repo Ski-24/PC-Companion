@@ -13,7 +13,7 @@
 ; ============================================================================
 
 #define MyAppName        "PC Companion"
-#define MyAppVersion     "1.0.26"
+#define MyAppVersion     "1.0.27"
 #define MyAppPublisher   "Abdulla"
 #define MyAppExeName     "PCCompanion.exe"
 #define RepoRoot         SourcePath + "\.."
@@ -60,9 +60,9 @@ Name: "streamdeck";   Description: "Install Stream Deck support (PC Companion pl
 ;     .pdb is debug-only and not needed at runtime.
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs
 
-; --- Stream Deck plugin: only copied when the task is selected AND the user accepts
-;     the repair prompt if it already exists (see ShouldCopyStreamDeck). Runtime logs
-;     from a previous run are excluded.
+; --- Stream Deck plugin: silent app updates refresh an existing installation.
+;     Fresh installations and interactive reinstalls use the optional task.
+;     Runtime logs from a previous run are excluded.
 Source: "{#PluginSourceDir}\*"; DestDir: "{userappdata}\Elgato\StreamDeck\Plugins\{#PluginFolderName}"; \
     Excludes: "logs\*"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: ShouldCopyStreamDeck
 
@@ -91,9 +91,11 @@ Filename: "{app}\{#MyAppExeName}"; Parameters: "--startup"; \
     Flags: nowait; Check: WizardSilent
 
 [Code]
+type
+  TStreamDeckDecision = (StreamDeckUndecided, StreamDeckSkip, StreamDeckInstall, StreamDeckRefresh);
+
 var
-  // 0 = not yet decided, 1 = copy plugin, 2 = skip (user declined repair)
-  GStreamDeckDecision: Integer;
+  GStreamDeckDecision: TStreamDeckDecision;
 
 function StreamDeckPluginDir: String;
 begin
@@ -105,31 +107,28 @@ begin
   Result := StreamDeckPluginDir + '\manifest.json';
 end;
 
-// Gate for the plugin [Files] entry. Runs during the copy phase; the prompt fires once.
+// Cache the decision because the [Files] check runs for each plugin file.
 function ShouldCopyStreamDeck: Boolean;
 begin
-  if not WizardIsTaskSelected('streamdeck') then
+  if GStreamDeckDecision = StreamDeckUndecided then
   begin
-    Result := False;
-    Exit;
-  end;
-
-  if GStreamDeckDecision = 0 then
-  begin
-    if FileExists(StreamDeckManifestPath) then
+    if WizardSilent and FileExists(StreamDeckManifestPath) then
+      GStreamDeckDecision := StreamDeckRefresh
+    else if WizardIsTaskSelected('streamdeck') then
     begin
-      if MsgBox('Stream Deck support is already installed.' + #13#10 + #13#10 +
-                'Repair / reinstall the PC Companion plugin files?',
-                mbConfirmation, MB_YESNO) = IDYES then
-        GStreamDeckDecision := 1
+      if not FileExists(StreamDeckManifestPath) then
+        GStreamDeckDecision := StreamDeckInstall
+      else if MsgBox('Stream Deck support is already installed.' + #13#10 + #13#10 +
+                     'Repair / reinstall the PC Companion plugin files?',
+                     mbConfirmation, MB_YESNO) = IDYES then
+        GStreamDeckDecision := StreamDeckInstall
       else
-        GStreamDeckDecision := 2;
-    end
-    else
-      GStreamDeckDecision := 1;  // not installed yet -> install
+        GStreamDeckDecision := StreamDeckSkip;
+    end;
   end;
 
-  Result := (GStreamDeckDecision = 1);
+  Result := (GStreamDeckDecision = StreamDeckRefresh) or
+            ((GStreamDeckDecision = StreamDeckInstall) and WizardIsTaskSelected('streamdeck'));
 end;
 
 // Close any running instance before we overwrite the EXE (it would otherwise be locked).
@@ -151,15 +150,16 @@ begin
     // driven solely by the HKCU Run value pointing at the installed exe.
     DeleteFile(ExpandConstant('{userstartup}\PCCompanion.exe.lnk'));
 
-    if GStreamDeckDecision = 1 then
+    if GStreamDeckDecision = StreamDeckInstall then
     begin
       // Record that WE installed the plugin, so uninstall only removes it in that case
       // (never a plugin the user had from elsewhere).
       RegWriteDWordValue(HKCU, 'Software\PC Companion', 'StreamDeckInstalled', 1);
       // The Stream Deck app may need a restart to pick up the new actions.
-      MsgBox('Stream Deck support installed.' + #13#10 + #13#10 +
-             'If the PC Companion actions do not appear, restart the Stream Deck app.',
-             mbInformation, MB_OK);
+      if not WizardSilent then
+        MsgBox('Stream Deck support installed.' + #13#10 + #13#10 +
+               'If the PC Companion actions do not appear, restart the Stream Deck app.',
+               mbInformation, MB_OK);
     end;
   end;
 end;
