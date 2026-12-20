@@ -125,9 +125,11 @@ public partial class App
                 using (var reader = new StreamReader(server, System.Text.Encoding.UTF8, false, 1024, leaveOpen: true))
                     cmd = reader.ReadLine();
 
-                if (cmd?.StartsWith(PopupWindow.MoveAppsKeyPrefix, StringComparison.Ordinal) == true && _popup is { } popup)
+                bool bringBack = cmd?.StartsWith(PopupWindow.BringAppsBackKeyPrefix, StringComparison.Ordinal) == true;
+                if (cmd is not null && _popup is { } popup &&
+                    (bringBack || cmd.StartsWith(PopupWindow.MoveAppsKeyPrefix, StringComparison.Ordinal)))
                 {
-                    var reply = Dispatcher.InvokeAsync(() => popup.HandleMoveAppsKeyCommand(cmd))
+                    var reply = Dispatcher.InvokeAsync(() => popup.HandleMoveAppsKeyCommand(cmd, bringBack))
                         .Task.Unwrap().GetAwaiter().GetResult();
                     using var writer = new StreamWriter(server, leaveOpen: true);
                     writer.WriteLine(JsonSerializer.Serialize(reply, PipeJsonOptions));

@@ -58,6 +58,9 @@ Every card has an in-app **( ? ) Help** button; the descriptions below mirror it
   Click **Next** to cycle through apps with windows outside that monitor. Click **Move** or
   double-click **Next** to move the displayed app's windows together. Tabs travel with their
   browser windows. Use **Next** to skip your game, and the card will advance after a successful move.
+  The lower row browses apps on the second monitor. Click **Bring Back** to return the
+  displayed app's windows from there to your primary monitor. After a move, the app is
+  selected in the opposite row so it's easy to reverse the move.
 
 - **Prayer Times** — next prayer name + live countdown. It counts down to the **adhan**
   (call to prayer) first; once the adhan passes it counts down to that prayer's **iqama**.
@@ -115,7 +118,7 @@ work (HDR, audio, Gopher360, modes…). Keys show live status read from the app.
   <img src="docs/screenshots/streamdeck.png" alt="PC Companion actions on a Stream Deck" width="430">
 </p>
 
-- **Keypad actions:** Show Popup, Move Apps, Toggle Gopher360, Switch Audio, Prayer, Toggle HDR,
+- **Keypad actions:** Show Popup, Move Apps, Bring Apps Back, Toggle Gopher360, Switch Audio, Prayer, Toggle HDR,
   Toggle Auto HDR, Toggle Couch Mode, Toggle Morning Mode
 - **Stream Deck + dials:** Display Brightness, SDR Balance, Dim (software dim below the
   hardware floor; rotate to set 0–100%, push to open the popup)
@@ -123,8 +126,8 @@ work (HDR, audio, Gopher360, modes…). Keys show live status read from the app.
 Add **Move Apps** under **PC Companion** in Stream Deck. Leave the key's title blank so it
 can show the selected app.
 Press once to browse, or press twice within half a second to move the displayed app's windows
-to the second monitor. The panel and key share the same selection, and the key works with the
-panel closed.
+to the second monitor. **Bring Apps Back** uses the same gestures for the trip back to the
+primary monitor. Both keys share their selections with the panel and work with it closed.
 
 **Install it** via the installer checkbox above (recommended). The installer copies the
 plugin to `%AppData%\Elgato\StreamDeck\Plugins\com.abdulla.pccompanion.sdPlugin`, detects

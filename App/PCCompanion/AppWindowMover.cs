@@ -6,7 +6,7 @@ using System.Text;
 namespace PCCompanion;
 
 internal sealed record MovableApp(string Executable, string Name, int WindowCount);
-internal sealed record MoveAppsSnapshot(DisplayMonitor? Destination, List<MovableApp> Apps);
+internal sealed record MoveAppsSnapshot(DisplayMonitor? Source, DisplayMonitor? Destination, List<MovableApp> Apps);
 internal readonly record struct AppMoveResult(int Requested, int Moved, bool DestinationMissing = false);
 
 internal static class AppWindowMover
@@ -30,19 +30,19 @@ internal static class AppWindowMover
         "StartMenuExperienceHost.exe", "TextInputHost.exe", "LockApp.exe",
     };
 
-    public static MoveAppsSnapshot GetSnapshot()
+    public static MoveAppsSnapshot GetSnapshot(bool bringBack = false)
     {
         var dpiContext = SetThreadDpiAwarenessContext(-4); // per-monitor DPI aware v2
         try
         {
-            var destination = GetDestination(HdrDetector.GetMonitors());
-            if (destination is null) return new(null, []);
-            var apps = GetWindowsOutside(destination).GroupBy(w => w.Executable, AppComparer)
+            var (source, destination) = GetRoute(HdrDetector.GetMonitors(), bringBack);
+            if (destination is null) return new(null, null, []);
+            var apps = GetWindows(source, destination).GroupBy(w => w.Executable, AppComparer)
                 .Select(group => new MovableApp(group.Key, GetAppName(group.Key), group.Count()))
                 .OrderBy(app => app.Name, AppComparer)
                 .ThenBy(app => app.Executable, AppComparer)
                 .ToList();
-            return new(destination, apps);
+            return new(source, destination, apps);
         }
         finally
         {
@@ -50,9 +50,10 @@ internal static class AppWindowMover
         }
     }
 
-    public static async Task<AppMoveResult> MoveAsync(string executable, DisplayMonitor expectedDestination)
+    public static async Task<AppMoveResult> MoveAsync(string executable, DisplayMonitor expectedDestination,
+        DisplayMonitor? expectedSource = null)
     {
-        var request = await Task.Run(() => QueueMoves(executable, expectedDestination)).ConfigureAwait(false);
+        var request = await Task.Run(() => QueueMoves(executable, expectedDestination, expectedSource)).ConfigureAwait(false);
         if (request.DestinationMissing) return new(0, 0, true);
         var pending = request.Windows;
         int moved = 0;
@@ -68,23 +69,25 @@ internal static class AppWindowMover
     }
 
     private static (int Requested, List<AppWindow> Windows, bool DestinationMissing) QueueMoves(
-        string executable, DisplayMonitor expectedDestination)
+        string executable, DisplayMonitor expectedDestination, DisplayMonitor? expectedSource)
     {
         var dpiContext = SetThreadDpiAwarenessContext(-4);
         try
         {
             var monitors = HdrDetector.GetMonitors();
-            var destination = GetDestination(monitors);
-            if (destination is null || destination.Handle != expectedDestination.Handle ||
-                !AppComparer.Equals(destination.Id, expectedDestination.Id))
+            var (routeSource, destination) = GetRoute(monitors, expectedSource is not null);
+            if (destination is null || !SameMonitor(destination, expectedDestination) ||
+                !SameMonitor(routeSource, expectedSource))
                 return (0, [], true);
 
-            var windows = GetWindowsOutside(destination, executable);
+            var windows = GetWindows(routeSource, destination, executable);
             var queued = new List<AppWindow>();
             foreach (var window in windows)
             {
                 if (!IsSameWindow(window)) continue;
                 var sourceHandle = MonitorFromWindow(window.Handle, NearestMonitor);
+                if (routeSource is not null && sourceHandle != routeSource.Handle &&
+                    sourceHandle != destination.Handle) continue;
                 var source = monitors.Find(monitor => monitor.Handle == sourceHandle);
                 if (source is null) continue;
                 if (sourceHandle == destination.Handle || MoveWindow(window.Handle, source, destination))
@@ -98,14 +101,24 @@ internal static class AppWindowMover
         }
     }
 
-    private static DisplayMonitor? GetDestination(List<DisplayMonitor> monitors) => monitors
-        .Where(monitor => !monitor.IsPrimary && !monitor.IsMirrored &&
-            monitor.WorkArea.Width > 0 && monitor.WorkArea.Height > 0)
-        .OrderBy(monitor => int.TryParse(monitor.SourceName.Split("DISPLAY")[^1], out int number)
-            ? number : int.MaxValue)
-        .FirstOrDefault();
+    internal static bool SameMonitor(DisplayMonitor? first, DisplayMonitor? second) =>
+        first?.Handle == second?.Handle && AppComparer.Equals(first?.Id, second?.Id);
 
-    private static List<AppWindow> GetWindowsOutside(DisplayMonitor destination, string? executable = null)
+    private static (DisplayMonitor? Source, DisplayMonitor? Destination) GetRoute(
+        List<DisplayMonitor> monitors, bool bringBack)
+    {
+        var secondary = monitors.Where(monitor => !monitor.IsPrimary && !monitor.IsMirrored &&
+                monitor.WorkArea.Width > 0 && monitor.WorkArea.Height > 0)
+            .OrderBy(monitor => int.TryParse(monitor.SourceName.Split("DISPLAY")[^1], out int number)
+                ? number : int.MaxValue)
+            .FirstOrDefault();
+        if (!bringBack || secondary is null) return (null, secondary);
+        var primary = monitors.Find(monitor => monitor.IsPrimary &&
+            monitor.WorkArea.Width > 0 && monitor.WorkArea.Height > 0);
+        return (secondary, primary);
+    }
+
+    private static List<AppWindow> GetWindows(DisplayMonitor? source, DisplayMonitor destination, string? executable = null)
     {
         var windows = new List<AppWindow>();
         var paths = new Dictionary<uint, string?>();
@@ -116,9 +129,12 @@ internal static class AppWindowMover
             if (threadId == 0 || processId == Environment.ProcessId ||
                 !IsWindowVisible(handle) || GetWindow(handle, OwnerWindow) != 0 ||
                 (GetWindowLong(handle, ExStyle) & (ToolWindow | NoActivate)) != 0 ||
-                MonitorFromWindow(handle, NearestMonitor) == destination.Handle ||
                 GetWindowTextLength(handle) == 0 ||
                 (DwmGetWindowAttribute(handle, Cloaked, out int cloaked, sizeof(int)) == 0 && cloaked != 0))
+                return true;
+
+            var monitor = MonitorFromWindow(handle, NearestMonitor);
+            if (monitor == destination.Handle || (source is not null && monitor != source.Handle))
                 return true;
 
             if (!paths.TryGetValue(processId, out string? path))

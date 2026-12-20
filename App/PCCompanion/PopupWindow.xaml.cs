@@ -124,7 +124,7 @@ public partial class PopupWindow : Window
         ["Audio"]   = 70,
         ["Display"] = 100,
         ["Prayer"]  = 80,
-        ["MoveApps"] = 106,
+        ["MoveApps"] = 174,
     };
     private Dictionary<string, Border> _cardBorders = null!;
 
@@ -3071,6 +3071,7 @@ public partial class PopupWindow : Window
         AttachHelp(MoveAppsHelp,
             "Click Next to browse apps with windows outside the second monitor. " +
             "Click Move or double-click Next to send the app shown to that monitor. " +
+            "Use the lower Next button to browse apps on the second monitor, then click Bring Back to return the selection to the primary monitor. " +
             "Browser tabs travel with their windows.");
 
         HelpPopupBorder.MouseEnter += (_, _) => _helpHideTimer?.Stop();

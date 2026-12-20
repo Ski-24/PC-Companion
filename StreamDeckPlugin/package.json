@@ -1,6 +1,6 @@
 {
 	"name": "com.abdulla.pccompanion",
-	"version": "0.1.0.3",
+	"version": "0.1.0.4",
 	"description": "Open PC Companion, move apps between displays, and control audio, HDR, and more from Stream Deck.",
 	"type": "module",
 	"scripts": {

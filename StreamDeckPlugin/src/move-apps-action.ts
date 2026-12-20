@@ -22,12 +22,13 @@ type MoveAppsKey = {
 	busy: boolean;
 };
 
-@action({ UUID: "com.abdulla.pccompanion.move-apps" })
-export class MoveApps extends SingletonAction<CommandSettings> {
+type MoveAppsCommandPrefix = "move-apps" | "bring-apps-back";
+
+abstract class AppTransferAction extends SingletonAction<CommandSettings> {
 	private readonly keys = new Map<string, MoveAppsKey>();
 	private refreshing = false;
 
-	constructor() {
+	constructor(private readonly commandPrefix: MoveAppsCommandPrefix, private readonly defaultTitle: string) {
 		super();
 		setInterval(() => void this.refreshKeys(), 2500).unref();
 	}
@@ -69,20 +70,20 @@ export class MoveApps extends SingletonAction<CommandSettings> {
 		try {
 			let state: MoveAppsState;
 			try {
-				state = await requestState(command);
+				state = await requestState(this.commandPrefix, command);
 			} catch (err) {
 				// Only start the tray app if the connection could not be opened. Never
 				// retry a move or carry a selection across a PC Companion restart.
 				if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
 				await startCompanion(exePath);
-				state = await firstAvailableState();
+				state = await firstAvailableState(this.commandPrefix);
 			}
 			await this.render(key, state);
 			if (this.keys.get(key.action.id) !== key) return;
 			if (command.startsWith("move:") && state.moved) await key.action.showOk();
 			else if (command.startsWith("move:") || !state.app) await key.action.showAlert();
 		} catch (err) {
-			streamDeck.logger.debug("Move Apps command failed", err);
+			streamDeck.logger.debug(`${this.defaultTitle} command failed`, err);
 			await this.render(key).catch(() => undefined);
 			if (this.keys.get(key.action.id) === key) await key.action.showAlert().catch(() => undefined);
 		} finally {
@@ -94,11 +95,11 @@ export class MoveApps extends SingletonAction<CommandSettings> {
 		if (this.refreshing || !this.keys.size || [...this.keys.values()].some(key => key.press || key.busy)) return;
 		this.refreshing = true;
 		try {
-			const state = await requestState("status").catch(() => undefined);
+			const state = await requestState(this.commandPrefix, "status").catch(() => undefined);
 			await Promise.all([...this.keys.values()].filter(key => !key.press && !key.busy)
 				.map(key => this.render(key, state)));
 		} catch (err) {
-			streamDeck.logger.debug("Move Apps status refresh failed", err);
+			streamDeck.logger.debug(`${this.defaultTitle} status refresh failed`, err);
 		} finally {
 			this.refreshing = false;
 		}
@@ -106,7 +107,7 @@ export class MoveApps extends SingletonAction<CommandSettings> {
 
 	private async render(key: MoveAppsKey, state?: MoveAppsState): Promise<void> {
 		if (this.keys.get(key.action.id) !== key) return;
-		const title = state?.app ? appTitle(state.app) : !state ? "Move Apps" :
+		const title = state?.app ? appTitle(state.app) : !state ? this.defaultTitle :
 			state.hasDestination ? "No apps" : "One display";
 		if (key.title !== title) {
 			await key.action.setTitle(title);
@@ -116,16 +117,30 @@ export class MoveApps extends SingletonAction<CommandSettings> {
 	}
 }
 
+@action({ UUID: "com.abdulla.pccompanion.move-apps" })
+export class MoveApps extends AppTransferAction {
+	constructor() {
+		super("move-apps", "Move Apps");
+	}
+}
+
+@action({ UUID: "com.abdulla.pccompanion.bring-apps-back" })
+export class BringAppsBack extends AppTransferAction {
+	constructor() {
+		super("bring-apps-back", "Bring Apps Back");
+	}
+}
+
 function appTitle(app: string): string {
 	const name = app.replace(/^(Google |Microsoft |Mozilla )/i, "").replace(/\s+/g, " ").trim();
 	if (name.length <= 12) return name;
 	return name.length <= 23 && name.includes(" ") ? name.replace(/ (\S+)$/, "\n$1") : name.slice(0, 12) + "…";
 }
 
-async function requestState(command: string): Promise<MoveAppsState> {
+async function requestState(commandPrefix: MoveAppsCommandPrefix, command: string): Promise<MoveAppsState> {
 	for (let attempt = 0; ; attempt++) {
 		try {
-			return await exchangeState(command);
+			return await exchangeState(`${commandPrefix}:${command}`);
 		} catch (err) {
 			if (attempt >= 4 || (err as NodeJS.ErrnoException).code !== "EBUSY") throw err;
 			await delay(75);
@@ -141,7 +156,7 @@ function exchangeState(command: string): Promise<MoveAppsState> {
 		socket.setTimeout(2400, () => socket.destroy(new Error("PC Companion response timed out")));
 		socket.once("connect", () => {
 			connected = true;
-			socket.write(`move-apps:${command}\n`);
+			socket.write(`${command}\n`);
 		});
 		socket.once("error", (err) => reject(connected ? new Error("PC Companion disconnected", { cause: err }) : err));
 		socket.once("close", () => reject(new Error("PC Companion closed the pipe")));
@@ -172,10 +187,10 @@ function startCompanion(exePath?: string): Promise<void> {
 	});
 }
 
-async function firstAvailableState(): Promise<MoveAppsState> {
+async function firstAvailableState(commandPrefix: MoveAppsCommandPrefix): Promise<MoveAppsState> {
 	for (let attempt = 0; ; attempt++) {
 		try {
-			return await requestState("status");
+			return await requestState(commandPrefix, "status");
 		} catch (err) {
 			if (attempt >= 12 || (err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
 			await delay(150);

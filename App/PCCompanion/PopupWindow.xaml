@@ -534,7 +534,7 @@
                     </Canvas>
                 </Border>
 
-                <Border x:Name="MoveAppsCard" Canvas.Left="18" Width="384" Height="106"
+                <Border x:Name="MoveAppsCard" Canvas.Left="18" Width="384" Height="174"
                         CornerRadius="24" Background="{DynamicResource CardBrush}">
                     <Border.Resources>
                         <Style TargetType="Button">
@@ -595,7 +595,25 @@
                         <TextBlock x:Name="MoveAppsDestination" Canvas.Left="74" Canvas.Top="64" Width="291"
                                    TextTrimming="CharacterEllipsis" FontSize="12"
                                    Foreground="{DynamicResource TextBrush}" Opacity="0.77"/>
-                        <TextBlock x:Name="MoveAppsFeedback" Canvas.Left="74" Canvas.Top="83" Width="291"
+                        <Border Canvas.Left="74" Canvas.Top="86" Width="293" Height="1"
+                                Background="{DynamicResource TextBrush}" Opacity="0.15"/>
+                        <TextBlock Canvas.Left="24" Canvas.Top="102" Text="&#xE7F4;"
+                                   FontFamily="Segoe MDL2 Assets" FontSize="23"
+                                   Foreground="{DynamicResource TextBrush}"/>
+                        <TextBlock x:Name="BringAppsBackSelection" Canvas.Left="74" Canvas.Top="94" Width="142"
+                                   TextTrimming="CharacterEllipsis" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextBrush}"/>
+                        <TextBlock x:Name="BringAppsBackDestination" Canvas.Left="74" Canvas.Top="113" Width="142"
+                                   TextTrimming="CharacterEllipsis" FontSize="12"
+                                   Foreground="{DynamicResource TextBrush}" Opacity="0.77"/>
+                        <Button x:Name="NextBringBackAppButton" Canvas.Left="224" Canvas.Top="96" Width="50" Height="32"
+                                Content="Next" Click="OnNextBringBackAppClick"
+                                ToolTip="Browse apps on the second monitor"
+                                AutomationProperties.Name="Next app to bring back"/>
+                        <Button x:Name="BringBackAppButton" Canvas.Left="281" Canvas.Top="96" Width="86" Height="32"
+                                Content="Bring Back" Click="OnBringBackAppClick"
+                                AutomationProperties.Name="Bring selected app back to primary display"/>
+                        <TextBlock x:Name="MoveAppsFeedback" Canvas.Left="74" Canvas.Top="145" Width="291"
                                    TextTrimming="CharacterEllipsis" FontSize="11"
                                    Foreground="{DynamicResource TextBrush}" Opacity="0.68"/>
                     </Canvas>
