@@ -30,7 +30,10 @@ Every card has an in-app **( ? ) Help** button; the descriptions below mirror it
 - **DualSense** — turns the PS5 controller's D-pad into arrow keys in the active browser
   over USB or Bluetooth. Turn it on in the DualSense card, then click the YouTube video
   to focus the player. **Left / Right** seek 5 seconds and **Up / Down** change the
-  video's volume. Keep DualSense Client running if you use its touchpad mouse.
+  video's volume. The separate touchpad switch enables one-finger pointer movement,
+  tap or press to click, and two-finger scrolling up, down, left, and right.
+  Use USB or Bluetooth with enhanced touch reports. For Bluetooth, keep DualSense
+  Client open and turn off its **Touchpad Mouse** to avoid duplicate input.
 
 - **Audio** — cycles the Windows default playback device through your configured outputs.
   Set **two** devices for a simple toggle, or add an optional **third** in **Settings** to

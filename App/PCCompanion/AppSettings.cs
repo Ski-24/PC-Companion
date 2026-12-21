@@ -80,6 +80,7 @@ class AppSettings
     public bool   SdrSliderEnabled        { get; set; } = true;
     public bool   AutoHdrEnabled          { get; set; } = true;
     public bool   DualSenseDpadEnabled    { get; set; }
+    public bool   DualSenseTouchpadEnabled { get; set; }
     public PrayerConfig Prayer            { get; set; } = new();
     public CouchModeConfig Couch          { get; set; } = new();
     public MorningModeConfig Morning      { get; set; } = new();

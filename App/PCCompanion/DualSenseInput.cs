@@ -15,6 +15,10 @@ internal enum DualSenseDpad
     Left = 8,
 }
 
+internal readonly record struct DualSenseTouchContact(int Id, int X, int Y);
+internal readonly record struct DualSenseTouchFrame(
+    DualSenseTouchContact? First, DualSenseTouchContact? Second, bool Clicked);
+
 internal sealed class DualSenseInput : IDisposable
 {
     private const int InputMessage = 0x00FF;
@@ -37,17 +41,23 @@ internal sealed class DualSenseInput : IDisposable
     private readonly HwndSource _window;
     private readonly Action<nint, DualSenseDpad> _onChanged;
     private readonly Action? _onConnectionChanged;
+    private readonly Action<nint, DualSenseTouchFrame?>? _onTouchChanged;
     private readonly Dictionary<nint, DeviceState?> _devices = new();
     private byte[] _inputBuffer = new byte[128];
     private int _connectedCount;
+    private int _touchAvailableCount;
+    private bool _touchpadEnabled;
     private bool _disposed;
 
     public bool IsConnected => _connectedCount > 0;
+    public bool IsTouchpadAvailable => _touchAvailableCount > 0;
 
-    public DualSenseInput(Action<nint, DualSenseDpad> onChanged, Action? onConnectionChanged = null)
+    public DualSenseInput(Action<nint, DualSenseDpad> onChanged, Action? onConnectionChanged = null,
+        Action<nint, DualSenseTouchFrame?>? onTouchChanged = null)
     {
         _onChanged = onChanged;
         _onConnectionChanged = onConnectionChanged;
+        _onTouchChanged = onTouchChanged;
         _window = new HwndSource(new HwndSourceParameters("PC Companion DualSense input")
         {
             ParentWindow = new nint(-3), // HWND_MESSAGE
@@ -64,6 +74,21 @@ internal sealed class DualSenseInput : IDisposable
             _window.Dispose();
             throw;
         }
+    }
+
+    public void SetTouchpadEnabled(bool enabled)
+    {
+        if (_disposed || _touchpadEnabled == enabled) return;
+        _touchpadEnabled = enabled;
+        if (enabled || !IsTouchpadAvailable) return;
+
+        _touchAvailableCount = 0;
+        foreach (var (device, state) in _devices)
+        {
+            if (state?.HasTouchData != true) continue;
+            ResetTouch(device, state);
+        }
+        _onConnectionChanged?.Invoke();
     }
 
     private static Registration[] Registrations(uint flags, nint target) =>
@@ -137,8 +162,10 @@ internal sealed class DualSenseInput : IDisposable
         if (!_devices.Remove(device, out var state) || state is null) return;
 
         _connectedCount--;
+        bool lostTouchpad = state.HasTouchData && --_touchAvailableCount == 0;
+        ResetTouch(device, state);
         if (state.Pad != DualSenseDpad.None) _onChanged(device, DualSenseDpad.None);
-        if (_connectedCount == 0) _onConnectionChanged?.Invoke();
+        if (_connectedCount == 0 || lostTouchpad) _onConnectionChanged?.Invoke();
     }
 
     private void ReadInput(nint handle)
@@ -167,37 +194,100 @@ internal sealed class DualSenseInput : IDisposable
 
         for (int i = 0; i < count; i++)
         {
-            if (!TryDecodeReport(reports.Slice(i * (int)reportSize, (int)reportSize), out var pad))
-                continue;
-            // Opening or reconnecting while a control is held should not trigger a shortcut.
-            if (!state.Armed)
-            {
-                state.Armed = pad == DualSenseDpad.None;
-                continue;
-            }
-            if (pad == state.Pad) continue;
-            state.Pad = pad;
-            _onChanged(header.Device, pad);
+            var report = reports.Slice(i * (int)reportSize, (int)reportSize);
+            ProcessReport(header.Device, state, report);
         }
+    }
+
+    private void ProcessReport(nint device, DeviceState state, ReadOnlySpan<byte> report)
+    {
+        if (!TryDecodeReport(report, out var pad)) return;
+        if (_touchpadEnabled) ProcessTouch(device, state, report);
+        // Opening or reconnecting while a control is held should not trigger a shortcut.
+        if (!state.Armed)
+        {
+            state.Armed = pad == DualSenseDpad.None;
+            return;
+        }
+        if (pad == state.Pad) return;
+        state.Pad = pad;
+        _onChanged(device, pad);
+    }
+
+    private void ProcessTouch(nint device, DeviceState state, ReadOnlySpan<byte> report)
+    {
+        if (!TryDecodeTouchReport(report, out var frame))
+        {
+            // Basic Bluetooth reports continue to carry the D-pad but omit contacts.
+            if (state.HasTouchData)
+            {
+                _touchAvailableCount--;
+                ResetTouch(device, state);
+                if (!IsTouchpadAvailable) _onConnectionChanged?.Invoke();
+            }
+            return;
+        }
+
+        if (!state.HasTouchData)
+        {
+            state.HasTouchData = true;
+            if (++_touchAvailableCount == 1) _onConnectionChanged?.Invoke();
+        }
+
+        if (!state.TouchArmed)
+        {
+            // Do not turn fingers or a click already held on connection into a gesture.
+            state.TouchArmed = frame.First is null && frame.Second is null && !frame.Clicked;
+            if (!state.TouchArmed) return;
+        }
+        if (frame == state.TouchFrame) return;
+        state.TouchFrame = frame;
+        _onTouchChanged?.Invoke(device, frame);
+    }
+
+    private void ResetTouch(nint device, DeviceState state)
+    {
+        state.HasTouchData = false;
+        state.TouchArmed = false;
+        if (state.TouchFrame is null) return;
+        state.TouchFrame = null;
+        _onTouchChanged?.Invoke(device, null);
     }
 
     internal static bool TryDecodeReport(ReadOnlySpan<byte> report, out DualSenseDpad pad)
     {
         pad = DualSenseDpad.None;
-        if (report.IsEmpty) return false;
+        int hatOffset = GetHatOffset(report);
+        if (hatOffset < 0) return false;
+        pad = DecodeDpad(report[hatOffset]);
+        return true;
+    }
 
-        // SDL's PS5 driver documents the same three layouts. Windows can pad
-        // a Bluetooth basic report to the full 78-byte Bluetooth report size.
-        int hatOffset = (report[0], report.Length) switch
+    internal static bool TryDecodeTouchReport(ReadOnlySpan<byte> report, out DualSenseTouchFrame frame)
+    {
+        frame = default;
+        int hatOffset = GetHatOffset(report);
+        if (hatOffset is < 0 or 5) return false;
+        frame = DecodeTouchFrame(report, hatOffset);
+        return true;
+    }
+
+    private static int GetHatOffset(ReadOnlySpan<byte> report)
+    {
+        if (report.IsEmpty) return -1;
+
+        // Windows can pad a Bluetooth basic report to the full Bluetooth report size.
+        return (report[0], report.Length) switch
         {
-            (0x01, 64) => 8,       // USB
+            (0x01, 64) => 8,      // USB
             (0x01, 10 or 78) => 5, // basic Bluetooth
-            (0x31, 78) => 9,       // enhanced Bluetooth
+            (0x31, 78) => 9,      // enhanced Bluetooth
             _ => -1,
         };
-        if (hatOffset < 0) return false;
+    }
 
-        pad = (report[hatOffset] & 0x0F) switch
+    private static DualSenseDpad DecodeDpad(byte buttons) =>
+        (buttons & 0x0F) switch
         {
             0 => DualSenseDpad.Up,
             1 => DualSenseDpad.Up | DualSenseDpad.Right,
@@ -209,12 +299,27 @@ internal sealed class DualSenseInput : IDisposable
             7 => DualSenseDpad.Left | DualSenseDpad.Up,
             _ => DualSenseDpad.None,
         };
-        return true;
+
+    private static DualSenseTouchFrame DecodeTouchFrame(ReadOnlySpan<byte> report, int hatOffset)
+    {
+        // Two four-byte contact records begin at offset 33 on USB or 34 on Bluetooth.
+        int contactOffset = hatOffset + 25;
+        return new(ReadContact(report[contactOffset..]), ReadContact(report[(contactOffset + 4)..]),
+            (report[hatOffset + 2] & 0x02) != 0);
+    }
+
+    private static DualSenseTouchContact? ReadContact(ReadOnlySpan<byte> data)
+    {
+        if ((data[0] & 0x80) != 0) return null;
+        int x = data[1] | ((data[2] & 0x0F) << 8);
+        int y = (data[2] >> 4) | (data[3] << 4);
+        return new(data[0] & 0x7F, x, y);
     }
 
     public void Dispose()
     {
         if (_disposed) return;
+        SetTouchpadEnabled(false);
         _disposed = true;
         var registrations = Registrations(RemoveRegistration, 0);
         RegisterRawInputDevices(registrations, (uint)registrations.Length, RegistrationSize);
@@ -227,6 +332,9 @@ internal sealed class DualSenseInput : IDisposable
     {
         public bool Armed { get; set; }
         public DualSenseDpad Pad { get; set; }
+        public bool HasTouchData { get; set; }
+        public bool TouchArmed { get; set; }
+        public DualSenseTouchFrame? TouchFrame { get; set; }
     }
 
     [StructLayout(LayoutKind.Sequential)]

@@ -121,7 +121,7 @@ public partial class PopupWindow : Window
     private static readonly Dictionary<string, int> CardHeights = new()
     {
         ["Gopher"]  = 70,
-        ["DualSense"] = 70,
+        ["DualSense"] = 112,
         ["Audio"]   = 70,
         ["Display"] = 100,
         ["Prayer"]  = 80,
@@ -160,7 +160,9 @@ public partial class PopupWindow : Window
         LayoutCards();
         InitializeMoveAppsCard();
         _dualSense = new DualSenseMediaControls(UpdateDualSenseCard);
-        _dualSenseStartFailed = !_dualSense.SetEnabled(AppSettings.Current.DualSenseDpadEnabled);
+        var controllerSettings = AppSettings.Current;
+        _dualSenseStartFailed = !_dualSense.SetEnabled(controllerSettings.DualSenseDpadEnabled,
+            controllerSettings.DualSenseTouchpadEnabled);
         UpdateDualSenseCard();
 
         _suppressSliders = true;
@@ -3070,9 +3072,10 @@ public partial class PopupWindow : Window
     private void AttachHelpEvents()
     {
         AttachHelp(GopherHelp, HelpGopher);
-        AttachHelp(DualSenseHelp, "Turn on the PS5 controller's D-pad in your browser. " +
-            "Click the YouTube video once so it has keyboard focus. Left and Right seek, and Up and Down change video volume. " +
-            "DualSense Client can still handle the touchpad mouse.");
+        AttachHelp(DualSenseHelp, "D-pad: Focus the YouTube video, then use Left and Right to seek and Up and Down for volume. " +
+            "Touchpad: Slide one finger to move the pointer, tap or press to click, and slide two fingers to scroll. " +
+            "For Bluetooth, keep DualSense Client open and turn its Touchpad Mouse off to avoid duplicate input. " +
+            "USB also works if Bluetooth touch data is unavailable.");
         AttachHelp(AudioHelp,  HelpAudio);
         AttachHelp(HdrHelp,    HelpHdr);
         AttachHelp(PrayerHelp, HelpPrayer);
@@ -3147,6 +3150,7 @@ public partial class PopupWindow : Window
     {
         _editMode = true;
         DualSenseButton.IsEnabled = false;
+        DualSenseTouchpadButton.IsEnabled = false;
         _nextAppTimer.Stop();
         UpdateMoveAppsControls();
         EditModeText.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
@@ -3166,6 +3170,7 @@ public partial class PopupWindow : Window
     {
         _editMode = false;
         DualSenseButton.IsEnabled = true;
+        DualSenseTouchpadButton.IsEnabled = true;
         EditModeText.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
         EditModeText.Text = "Edit";
 

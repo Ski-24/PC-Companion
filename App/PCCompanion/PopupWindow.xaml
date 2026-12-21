@@ -256,8 +256,34 @@
                     </Canvas>
                 </Border>
 
-                <Border x:Name="DualSenseCard" Canvas.Left="18" Width="384" Height="70"
+                <Border x:Name="DualSenseCard" Canvas.Left="18" Width="384" Height="112"
                         CornerRadius="24" Background="{DynamicResource CardBrush}">
+                    <Border.Resources>
+                        <Style TargetType="Button">
+                            <Setter Property="Background" Value="{DynamicResource BtnBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+                            <Setter Property="Cursor" Value="Hand"/>
+                            <Setter Property="FontWeight" Value="Bold"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="Pill" Background="{TemplateBinding Background}"
+                                                CornerRadius="17" BorderThickness="1" BorderBrush="Transparent">
+                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Pill" Property="BorderBrush" Value="{DynamicResource DimBrush}"/>
+                                            </Trigger>
+                                            <Trigger Property="IsEnabled" Value="False">
+                                                <Setter TargetName="Pill" Property="Opacity" Value="0.35"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </Border.Resources>
                     <Canvas>
                         <TextBlock Canvas.Left="25" Canvas.Top="23" Text="&#xE7FC;"
                                    FontFamily="Segoe MDL2 Assets" FontSize="23"
@@ -265,8 +291,8 @@
                         <TextBlock Canvas.Left="74" Canvas.Top="10" Text="DualSense"
                                    FontSize="17" FontWeight="Bold"
                                    Foreground="{DynamicResource TextBrush}"/>
-                        <TextBlock x:Name="DualSenseStatus" Canvas.Left="74" Canvas.Top="40" Width="158"
-                                   Text="Off" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                        <TextBlock x:Name="DualSenseStatus" Canvas.Left="74" Canvas.Top="40" Width="161"
+                                   Text="D-pad off" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
                                    Foreground="{DynamicResource TextBrush}"/>
                         <Border x:Name="DualSenseHelp" Canvas.Left="240" Canvas.Top="22"
                                 Width="26" Height="26" CornerRadius="13" Cursor="Hand"
@@ -277,25 +303,16 @@
                         </Border>
                         <Button x:Name="DualSenseButton" Canvas.Left="274" Canvas.Top="18"
                                 Width="92" Height="34" Content="Turn On" Click="OnDualSenseClick"
-                                Background="{DynamicResource BtnBrush}" Foreground="{DynamicResource TextBrush}"
-                                Cursor="Hand" FontWeight="Bold" AutomationProperties.Name="Toggle DualSense D-pad">
-                            <Button.Template>
-                                <ControlTemplate TargetType="Button">
-                                    <Border x:Name="Pill" Background="{TemplateBinding Background}"
-                                            CornerRadius="17" BorderThickness="1" BorderBrush="Transparent">
-                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                    </Border>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="Pill" Property="BorderBrush" Value="{DynamicResource DimBrush}"/>
-                                        </Trigger>
-                                        <Trigger Property="IsEnabled" Value="False">
-                                            <Setter TargetName="Pill" Property="Opacity" Value="0.35"/>
-                                        </Trigger>
-                                    </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                            </Button.Template>
-                        </Button>
+                                AutomationProperties.Name="Toggle DualSense D-pad"/>
+                        <Border Canvas.Left="74" Canvas.Top="63" Width="292" Height="1"
+                                Background="{DynamicResource TextBrush}" Opacity="0.15"/>
+                        <TextBlock x:Name="DualSenseTouchpadStatus" Canvas.Left="74" Canvas.Top="80" Width="193"
+                                   Text="Touchpad off" FontSize="12" FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextBrush}"/>
+                        <Button x:Name="DualSenseTouchpadButton" Canvas.Left="274" Canvas.Top="72"
+                                Width="92" Height="32" Content="Turn On" Click="OnDualSenseTouchpadClick"
+                                ToolTip="Disable Touchpad Mouse in DualSense Client to avoid duplicate input."
+                                AutomationProperties.Name="Toggle DualSense touchpad mouse"/>
                     </Canvas>
                 </Border>
 

@@ -19,6 +19,7 @@ internal sealed class DualSenseMediaControls : IDisposable
     private readonly Action _onConnectionChanged;
     private readonly DispatcherTimer _repeatTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
     private readonly Dictionary<nint, HeldDirection> _heldDirections = new();
+    private readonly DualSenseTouchpad _touchpad = new();
     private DualSenseInput? _input;
 
     public DualSenseMediaControls(Action onConnectionChanged)
@@ -27,13 +28,14 @@ internal sealed class DualSenseMediaControls : IDisposable
         _repeatTimer.Tick += (_, _) => RepeatHeldDirections();
     }
 
-    public bool IsEnabled => _input is not null;
+    public bool DpadEnabled { get; private set; }
+    public bool TouchpadEnabled { get; private set; }
     public bool IsConnected => _input?.IsConnected == true;
+    public bool IsTouchAvailable => _input?.IsTouchpadAvailable == true;
 
-    public bool SetEnabled(bool enabled)
+    public bool SetEnabled(bool dpad, bool touchpad)
     {
-        if (enabled == IsEnabled) return true;
-        if (!enabled)
+        if (!dpad && !touchpad)
         {
             Dispose();
             return true;
@@ -41,18 +43,28 @@ internal sealed class DualSenseMediaControls : IDisposable
 
         try
         {
-            _input = new DualSenseInput(OnDirectionChanged, _onConnectionChanged);
+            _input ??= new DualSenseInput(OnDirectionChanged, _onConnectionChanged, _touchpad.Update);
+            if (!dpad)
+            {
+                _repeatTimer.Stop();
+                _heldDirections.Clear();
+            }
+            if (!touchpad) _touchpad.Reset();
+            DpadEnabled = dpad;
+            TouchpadEnabled = touchpad;
+            _input.SetTouchpadEnabled(touchpad);
             return true;
         }
         catch (Exception ex)
         {
-            Logger.Log($"DualSense: couldn't start input: {ex.Message}");
+            Logger.Log($"DualSense: couldn't configure input: {ex.Message}");
             return false;
         }
     }
 
     private void OnDirectionChanged(nint device, DualSenseDpad direction)
     {
+        if (!DpadEnabled) return;
         if (direction == DualSenseDpad.None)
         {
             _heldDirections.Remove(device);
@@ -148,8 +160,11 @@ internal sealed class DualSenseMediaControls : IDisposable
     {
         _repeatTimer.Stop();
         _heldDirections.Clear();
-        _input?.Dispose();
+        _touchpad.Reset();
+        var input = _input;
         _input = null;
+        DpadEnabled = TouchpadEnabled = false;
+        input?.Dispose();
     }
 
     private sealed class HeldDirection(ushort key, nint target, long nextRepeat)
