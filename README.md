@@ -9,7 +9,7 @@
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](#license)
 
 A lightweight Windows system-tray companion app (WPF, .NET 8). Left-click the tray icon
-to open a popup that anchors above the taskbar, with five feature cards plus two one-tap
+to open a popup that anchors above the taskbar, with six feature cards plus two one-tap
 "scene" buttons — and an optional Stream Deck plugin to drive it all from your deck.
 
 <p align="center">
@@ -26,6 +26,11 @@ Every card has an in-app **( ? ) Help** button; the descriptions below mirror it
   mouse/keyboard. Controls and cursor speed come from Gopher360's own `config.ini`; if the
   cursor feels too fast or slow, tweak that config. (See the
   [Gopher360 GitHub page](https://github.com/Tylemagne/Gopher360) for advanced controls.)
+
+- **DualSense** — turns the PS5 controller's D-pad into arrow keys in the active browser
+  over USB or Bluetooth. Turn it on in the DualSense card, then click the YouTube video
+  to focus the player. **Left / Right** seek 5 seconds and **Up / Down** change the
+  video's volume. Keep DualSense Client running if you use its touchpad mouse.
 
 - **Audio** — cycles the Windows default playback device through your configured outputs.
   Set **two** devices for a simple toggle, or add an optional **third** in **Settings** to

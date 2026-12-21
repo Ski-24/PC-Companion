@@ -121,6 +121,7 @@ public partial class PopupWindow : Window
     private static readonly Dictionary<string, int> CardHeights = new()
     {
         ["Gopher"]  = 70,
+        ["DualSense"] = 70,
         ["Audio"]   = 70,
         ["Display"] = 100,
         ["Prayer"]  = 80,
@@ -150,6 +151,7 @@ public partial class PopupWindow : Window
         _cardBorders = new Dictionary<string, Border>
         {
             ["Gopher"]  = GopherCard,
+            ["DualSense"] = DualSenseCard,
             ["Audio"]   = AudioCard,
             ["Display"] = DisplayCard,
             ["Prayer"]  = PrayerCard,
@@ -157,6 +159,9 @@ public partial class PopupWindow : Window
         };
         LayoutCards();
         InitializeMoveAppsCard();
+        _dualSense = new DualSenseMediaControls(UpdateDualSenseCard);
+        _dualSenseStartFailed = !_dualSense.SetEnabled(AppSettings.Current.DualSenseDpadEnabled);
+        UpdateDualSenseCard();
 
         _suppressSliders = true;
         SdrSlider.Value = AppSettings.Current.SdrBrightness;
@@ -3065,6 +3070,9 @@ public partial class PopupWindow : Window
     private void AttachHelpEvents()
     {
         AttachHelp(GopherHelp, HelpGopher);
+        AttachHelp(DualSenseHelp, "Turn on the PS5 controller's D-pad in your browser. " +
+            "Click the YouTube video once so it has keyboard focus. Left and Right seek, and Up and Down change video volume. " +
+            "DualSense Client can still handle the touchpad mouse.");
         AttachHelp(AudioHelp,  HelpAudio);
         AttachHelp(HdrHelp,    HelpHdr);
         AttachHelp(PrayerHelp, HelpPrayer);
@@ -3138,6 +3146,7 @@ public partial class PopupWindow : Window
     private void EnterEditMode()
     {
         _editMode = true;
+        DualSenseButton.IsEnabled = false;
         _nextAppTimer.Stop();
         UpdateMoveAppsControls();
         EditModeText.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
@@ -3145,7 +3154,7 @@ public partial class PopupWindow : Window
         HideHelp();
 
         // ? buttons are irrelevant and distracting in edit mode
-        foreach (var hb in new[] { GopherHelp, AudioHelp, HdrHelp, PrayerHelp, MoveAppsHelp })
+        foreach (var hb in new[] { GopherHelp, DualSenseHelp, AudioHelp, HdrHelp, PrayerHelp, MoveAppsHelp })
             hb.Visibility = Visibility.Collapsed;
 
         LayoutCardsForEdit();    // show ALL cards (including hidden ones, to allow restoring)
@@ -3156,10 +3165,11 @@ public partial class PopupWindow : Window
     private void ExitEditMode()
     {
         _editMode = false;
+        DualSenseButton.IsEnabled = true;
         EditModeText.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
         EditModeText.Text = "Edit";
 
-        foreach (var hb in new[] { GopherHelp, AudioHelp, HdrHelp, PrayerHelp, MoveAppsHelp })
+        foreach (var hb in new[] { GopherHelp, DualSenseHelp, AudioHelp, HdrHelp, PrayerHelp, MoveAppsHelp })
             hb.Visibility = Visibility.Visible;
 
         RemoveEditOverlays();

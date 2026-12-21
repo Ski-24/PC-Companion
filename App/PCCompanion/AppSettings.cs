@@ -79,6 +79,7 @@ class AppSettings
     public bool   BrightnessSliderEnabled { get; set; } = true;
     public bool   SdrSliderEnabled        { get; set; } = true;
     public bool   AutoHdrEnabled          { get; set; } = true;
+    public bool   DualSenseDpadEnabled    { get; set; }
     public PrayerConfig Prayer            { get; set; } = new();
     public CouchModeConfig Couch          { get; set; } = new();
     public MorningModeConfig Morning      { get; set; } = new();
@@ -89,6 +90,7 @@ class AppSettings
     public List<CardConfig> Cards { get; set; } = new()
     {
         new CardConfig { Id = "Gopher",  Visible = true  },
+        new CardConfig { Id = "DualSense", Visible = true },
         new CardConfig { Id = "Audio",   Visible = true  },
         new CardConfig { Id = "Display", Visible = true  },
         new CardConfig { Id = "Prayer",  Visible = true  },
