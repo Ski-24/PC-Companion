@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
+using System.Windows.Threading;
 
 namespace PCCompanion;
 
@@ -13,6 +14,41 @@ internal enum DualSenseDpad
     Right = 2,
     Down = 4,
     Left = 8,
+}
+
+[Flags]
+internal enum DualSenseButtons
+{
+    None = 0,
+    Square = 1 << 0,
+    Cross = 1 << 1,
+    Circle = 1 << 2,
+    Triangle = 1 << 3,
+    L1 = 1 << 4,
+    R1 = 1 << 5,
+    L2 = 1 << 6,
+    R2 = 1 << 7,
+    Create = 1 << 8,
+    Options = 1 << 9,
+    L3 = 1 << 10,
+    R3 = 1 << 11,
+    PS = 1 << 12,
+    Touchpad = 1 << 13,
+    Mute = 1 << 14,
+}
+
+internal readonly record struct DualSenseGamepadFrame(byte LeftX, byte LeftY, byte RightX, byte RightY,
+    byte LeftTrigger, byte RightTrigger, DualSenseDpad Dpad, DualSenseButtons Buttons)
+{
+    public const int StickCenter = 128;
+    public const int StickDeadZone = 20;
+    public const int TriggerDeadZone = 20;
+
+    public bool IsNeutral =>
+        Dpad == DualSenseDpad.None && Buttons == DualSenseButtons.None &&
+        LeftTrigger <= TriggerDeadZone && RightTrigger <= TriggerDeadZone &&
+        Math.Abs(LeftX - StickCenter) <= StickDeadZone && Math.Abs(LeftY - StickCenter) <= StickDeadZone &&
+        Math.Abs(RightX - StickCenter) <= StickDeadZone && Math.Abs(RightY - StickCenter) <= StickDeadZone;
 }
 
 internal readonly record struct DualSenseTouchContact(int Id, int X, int Y);
@@ -34,30 +70,36 @@ internal sealed class DualSenseInput : IDisposable
     private const uint Sony = 0x054C;
     private const uint DualSense = 0x0CE6;
     private const uint DualSenseEdge = 0x0DF2;
+    private const int GamepadTimeoutMs = 1500;
     private static readonly uint HeaderSize = (uint)Marshal.SizeOf<InputHeader>();
     private static readonly uint RegistrationSize = (uint)Marshal.SizeOf<Registration>();
     private static readonly uint ListEntrySize = (uint)Marshal.SizeOf<DeviceListEntry>();
 
     private readonly HwndSource _window;
-    private readonly Action<nint, DualSenseDpad> _onChanged;
+    private readonly Action<nint, DualSenseGamepadFrame?> _onGamepadChanged;
     private readonly Action? _onConnectionChanged;
     private readonly Action<nint, DualSenseTouchFrame?>? _onTouchChanged;
     private readonly Dictionary<nint, DeviceState?> _devices = new();
+    private readonly DispatcherTimer _gamepadWatchdog = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private byte[] _inputBuffer = new byte[128];
     private int _connectedCount;
+    private int _gamepadAvailableCount;
     private int _touchAvailableCount;
+    private bool _gamepadEnabled;
     private bool _touchpadEnabled;
     private bool _disposed;
 
     public bool IsConnected => _connectedCount > 0;
+    public bool IsGamepadAvailable => _gamepadAvailableCount > 0;
     public bool IsTouchpadAvailable => _touchAvailableCount > 0;
 
-    public DualSenseInput(Action<nint, DualSenseDpad> onChanged, Action? onConnectionChanged = null,
+    public DualSenseInput(Action<nint, DualSenseGamepadFrame?> onGamepadChanged, Action? onConnectionChanged = null,
         Action<nint, DualSenseTouchFrame?>? onTouchChanged = null)
     {
-        _onChanged = onChanged;
+        _onGamepadChanged = onGamepadChanged;
         _onConnectionChanged = onConnectionChanged;
         _onTouchChanged = onTouchChanged;
+        _gamepadWatchdog.Tick += OnGamepadWatchdogTick;
         _window = new HwndSource(new HwndSourceParameters("PC Companion DualSense input")
         {
             ParentWindow = new nint(-3), // HWND_MESSAGE
@@ -74,6 +116,20 @@ internal sealed class DualSenseInput : IDisposable
             _window.Dispose();
             throw;
         }
+    }
+
+    public void SetGamepadEnabled(bool enabled)
+    {
+        if (_disposed || _gamepadEnabled == enabled) return;
+        _gamepadEnabled = enabled;
+        if (enabled) return;
+        _gamepadWatchdog.Stop();
+        if (!IsGamepadAvailable) return;
+
+        _gamepadAvailableCount = 0;
+        foreach (var (device, state) in _devices)
+            if (state is not null) ResetGamepad(device, state);
+        _onConnectionChanged?.Invoke();
     }
 
     public void SetTouchpadEnabled(bool enabled)
@@ -163,9 +219,10 @@ internal sealed class DualSenseInput : IDisposable
 
         _connectedCount--;
         bool lostTouchpad = state.HasTouchData && --_touchAvailableCount == 0;
+        bool lostGamepad = state.HasGamepadData && --_gamepadAvailableCount == 0;
         ResetTouch(device, state);
-        if (state.Pad != DualSenseDpad.None) _onChanged(device, DualSenseDpad.None);
-        if (_connectedCount == 0 || lostTouchpad) _onConnectionChanged?.Invoke();
+        ResetGamepad(device, state);
+        if (_connectedCount == 0 || lostTouchpad || lostGamepad) _onConnectionChanged?.Invoke();
     }
 
     private void ReadInput(nint handle)
@@ -201,17 +258,50 @@ internal sealed class DualSenseInput : IDisposable
 
     private void ProcessReport(nint device, DeviceState state, ReadOnlySpan<byte> report)
     {
-        if (!TryDecodeReport(report, out var pad)) return;
+        if (!TryDecodeGamepadReport(report, out var frame)) return;
         if (_touchpadEnabled) ProcessTouch(device, state, report);
-        // Opening or reconnecting while a control is held should not trigger a shortcut.
-        if (!state.Armed)
+
+        if (!_gamepadEnabled) return;
+        // Requiring one released frame prevents desktop actions from an already-held control.
+        if (state.GamepadFrame is null && !frame.IsNeutral) return;
+        state.LastGamepadReport = Environment.TickCount64;
+        if (!state.HasGamepadData)
         {
-            state.Armed = pad == DualSenseDpad.None;
-            return;
+            state.HasGamepadData = true;
+            if (++_gamepadAvailableCount == 1) _onConnectionChanged?.Invoke();
         }
-        if (pad == state.Pad) return;
-        state.Pad = pad;
-        _onChanged(device, pad);
+        if (frame == state.GamepadFrame) return;
+        state.GamepadFrame = frame;
+        _onGamepadChanged(device, frame);
+        if (!frame.IsNeutral) _gamepadWatchdog.Start();
+    }
+
+    private void OnGamepadWatchdogTick(object? sender, EventArgs e)
+    {
+        long now = Environment.TickCount64;
+        bool active = false;
+        bool wasAvailable = IsGamepadAvailable;
+        foreach (var (device, state) in _devices)
+        {
+            if (state?.GamepadFrame is not { IsNeutral: false }) continue;
+            if (now - state.LastGamepadReport < GamepadTimeoutMs)
+            {
+                active = true;
+                continue;
+            }
+            _gamepadAvailableCount--;
+            ResetGamepad(device, state);
+        }
+        if (!active) _gamepadWatchdog.Stop();
+        if (wasAvailable && !IsGamepadAvailable) _onConnectionChanged?.Invoke();
+    }
+
+    private void ResetGamepad(nint device, DeviceState state)
+    {
+        state.HasGamepadData = false;
+        if (state.GamepadFrame is null) return;
+        state.GamepadFrame = null;
+        _onGamepadChanged(device, null);
     }
 
     private void ProcessTouch(nint device, DeviceState state, ReadOnlySpan<byte> report)
@@ -256,10 +346,35 @@ internal sealed class DualSenseInput : IDisposable
 
     internal static bool TryDecodeReport(ReadOnlySpan<byte> report, out DualSenseDpad pad)
     {
-        pad = DualSenseDpad.None;
+        bool decoded = TryDecodeGamepadReport(report, out var frame);
+        pad = frame.Dpad;
+        return decoded;
+    }
+
+    internal static bool TryDecodeGamepadReport(ReadOnlySpan<byte> report, out DualSenseGamepadFrame frame)
+    {
+        frame = default;
         int hatOffset = GetHatOffset(report);
         if (hatOffset < 0) return false;
-        pad = DecodeDpad(report[hatOffset]);
+
+        bool basicBluetooth = hatOffset == 5;
+        int stickOffset = hatOffset == 9 ? 2 : 1;
+        int triggerOffset = basicBluetooth ? 8 : stickOffset + 4;
+        byte faceAndHat = report[hatOffset];
+        byte shoulders = report[hatOffset + 1];
+        byte systemButtons = report[hatOffset + 2];
+        // The first byte carries the D-pad in its low nibble. In basic Bluetooth
+        // reports the upper bits of the system button byte are a rolling counter.
+        int systemMask = basicBluetooth ? 0x03 : 0x07;
+        var buttons = (DualSenseButtons)((faceAndHat >> 4) | (shoulders << 4) |
+            ((systemButtons & systemMask) << 12));
+
+        byte leftTrigger = report[triggerOffset];
+        byte rightTrigger = report[triggerOffset + 1];
+        if (leftTrigger == 0 && (buttons & DualSenseButtons.L2) != 0) leftTrigger = byte.MaxValue;
+        if (rightTrigger == 0 && (buttons & DualSenseButtons.R2) != 0) rightTrigger = byte.MaxValue;
+        frame = new(report[stickOffset], report[stickOffset + 1], report[stickOffset + 2], report[stickOffset + 3],
+            leftTrigger, rightTrigger, DecodeDpad(faceAndHat), buttons);
         return true;
     }
 
@@ -319,6 +434,7 @@ internal sealed class DualSenseInput : IDisposable
     public void Dispose()
     {
         if (_disposed) return;
+        SetGamepadEnabled(false);
         SetTouchpadEnabled(false);
         _disposed = true;
         var registrations = Registrations(RemoveRegistration, 0);
@@ -330,8 +446,9 @@ internal sealed class DualSenseInput : IDisposable
 
     private sealed class DeviceState
     {
-        public bool Armed { get; set; }
-        public DualSenseDpad Pad { get; set; }
+        public bool HasGamepadData { get; set; }
+        public long LastGamepadReport { get; set; }
+        public DualSenseGamepadFrame? GamepadFrame { get; set; }
         public bool HasTouchData { get; set; }
         public bool TouchArmed { get; set; }
         public DualSenseTouchFrame? TouchFrame { get; set; }

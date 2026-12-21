@@ -159,9 +159,9 @@ public partial class PopupWindow : Window
         };
         LayoutCards();
         InitializeMoveAppsCard();
-        _dualSense = new DualSenseMediaControls(UpdateDualSenseCard);
+        _dualSense = new DualSenseControls(UpdateDualSenseCard);
         var controllerSettings = AppSettings.Current;
-        _dualSenseStartFailed = !_dualSense.SetEnabled(controllerSettings.DualSenseDpadEnabled,
+        _dualSenseStartFailed = !_dualSense.SetEnabled(controllerSettings.DualSenseDesktopEnabled,
             controllerSettings.DualSenseTouchpadEnabled);
         UpdateDualSenseCard();
 
@@ -3072,7 +3072,8 @@ public partial class PopupWindow : Window
     private void AttachHelpEvents()
     {
         AttachHelp(GopherHelp, HelpGopher);
-        AttachHelp(DualSenseHelp, "D-pad: Focus the YouTube video, then use Left and Right to seek and Up and Down for volume. " +
+        AttachHelp(DualSenseHelp, "Desktop controls: Left stick moves the pointer, right stick scrolls, and Cross clicks or drags. " +
+            "The D-pad sends arrow keys to the active app. Click a YouTube video to focus it, then use Left and Right to seek and Up and Down for volume. " +
             "Touchpad: Slide one finger to move the pointer, tap or press to click, and slide two fingers to scroll. " +
             "For Bluetooth, keep DualSense Client open and turn its Touchpad Mouse off to avoid duplicate input. " +
             "USB also works if Bluetooth touch data is unavailable.");

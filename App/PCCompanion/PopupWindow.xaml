@@ -292,7 +292,7 @@
                                    FontSize="17" FontWeight="Bold"
                                    Foreground="{DynamicResource TextBrush}"/>
                         <TextBlock x:Name="DualSenseStatus" Canvas.Left="74" Canvas.Top="40" Width="161"
-                                   Text="D-pad off" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                   Text="Desktop controls off" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
                                    Foreground="{DynamicResource TextBrush}"/>
                         <Border x:Name="DualSenseHelp" Canvas.Left="240" Canvas.Top="22"
                                 Width="26" Height="26" CornerRadius="13" Cursor="Hand"
@@ -303,7 +303,7 @@
                         </Border>
                         <Button x:Name="DualSenseButton" Canvas.Left="274" Canvas.Top="18"
                                 Width="92" Height="34" Content="Turn On" Click="OnDualSenseClick"
-                                AutomationProperties.Name="Toggle DualSense D-pad"/>
+                                AutomationProperties.Name="Toggle DualSense desktop controls"/>
                         <Border Canvas.Left="74" Canvas.Top="63" Width="292" Height="1"
                                 Background="{DynamicResource TextBrush}" Opacity="0.15"/>
                         <TextBlock x:Name="DualSenseTouchpadStatus" Canvas.Left="74" Canvas.Top="80" Width="193"

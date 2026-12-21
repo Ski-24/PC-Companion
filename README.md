@@ -27,10 +27,13 @@ Every card has an in-app **( ? ) Help** button; the descriptions below mirror it
   cursor feels too fast or slow, tweak that config. (See the
   [Gopher360 GitHub page](https://github.com/Tylemagne/Gopher360) for advanced controls.)
 
-- **DualSense** — turns the PS5 controller's D-pad into arrow keys in the active browser
-  over USB or Bluetooth. Turn it on in the DualSense card, then click the YouTube video
-  to focus the player. **Left / Right** seek 5 seconds and **Up / Down** change the
-  video's volume. The separate touchpad switch enables one-finger pointer movement,
+- **DualSense** — Gopher360-style desktop controls for the PS5 controller over USB or Bluetooth.
+  In the DualSense card, turn on desktop controls to move the pointer with the left stick,
+  scroll vertically or horizontally with the right stick, and click or drag with Cross.
+  Square right-clicks, L3 middle-clicks, and Circle sends Enter. The D-pad sends arrow keys
+  to the active app.
+  Click a YouTube video to focus it, then **Left / Right** seek 5 seconds and **Up / Down**
+  change its volume. The separate touchpad switch enables one-finger pointer movement,
   tap or press to click, and two-finger scrolling up, down, left, and right.
   Use USB or Bluetooth with enhanced touch reports. For Bluetooth, keep DualSense
   Client open and turn off its **Touchpad Mouse** to avoid duplicate input.
