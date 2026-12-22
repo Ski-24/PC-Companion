@@ -79,10 +79,13 @@ class AppSettings
     public bool   BrightnessSliderEnabled { get; set; } = true;
     public bool   SdrSliderEnabled        { get; set; } = true;
     public bool   AutoHdrEnabled          { get; set; } = true;
-    // Retain the saved key from releases that mapped only the D-pad.
+    public bool? ControllerControlsEnabled { get; set; }
+    // Read settings from releases with separate controller switches.
     [System.Text.Json.Serialization.JsonPropertyName("DualSenseDpadEnabled")]
-    public bool   DualSenseDesktopEnabled { get; set; }
-    public bool   DualSenseTouchpadEnabled { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DualSenseDesktopEnabled { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DualSenseTouchpadEnabled { get; set; }
     public PrayerConfig Prayer            { get; set; } = new();
     public CouchModeConfig Couch          { get; set; } = new();
     public MorningModeConfig Morning      { get; set; } = new();
@@ -93,7 +96,6 @@ class AppSettings
     public List<CardConfig> Cards { get; set; } = new()
     {
         new CardConfig { Id = "Gopher",  Visible = true  },
-        new CardConfig { Id = "DualSense", Visible = true },
         new CardConfig { Id = "Audio",   Visible = true  },
         new CardConfig { Id = "Display", Visible = true  },
         new CardConfig { Id = "Prayer",  Visible = true  },
@@ -105,7 +107,7 @@ class AppSettings
 
     // Bump when adding a migration in Migrate(). Fresh installs are stamped with this so
     // they never re-run past migrations.
-    private const int CurrentSettingsVersion = 1;
+    private const int CurrentSettingsVersion = 2;
 
     public static AppSettings Current => _cache ??= Load();
     public static void Invalidate() => _cache = null;
@@ -141,6 +143,14 @@ class AppSettings
         {
             Prayer.PlayIqamaSound = false;
             changed = true;
+        }
+
+        if (SettingsVersion < 2)
+        {
+            var dualSense = Cards.Find(card => card.Id == "DualSense");
+            if (dualSense is not null && !Cards.Any(card => card.Id == "Gopher"))
+                dualSense.Id = "Gopher";
+            Cards.RemoveAll(card => card.Id == "DualSense");
         }
 
         if (SettingsVersion < CurrentSettingsVersion)

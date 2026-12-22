@@ -202,7 +202,7 @@
                            FontFamily="Segoe UI" FontSize="18" FontWeight="Bold"
                            Foreground="{DynamicResource TextBrush}"/>
 
-                <!-- Gopher360 card -->
+                <!-- Controller card -->
                 <Border x:Name="GopherCard"
                         Canvas.Left="18" Canvas.Top="18"
                         Width="384" Height="70"
@@ -220,20 +220,20 @@
                         </Grid>
                         <TextBlock Canvas.Left="74" Canvas.Top="10"
                                    Width="155" Height="28"
-                                   Text="Gopher360"
+                                   Text="Controller"
                                    FontFamily="Segoe UI" FontSize="17" FontWeight="Bold"
                                    Foreground="{DynamicResource TextBrush}"/>
-                        <TextBlock x:Name="GopherStatus"
-                                   Canvas.Left="74" Canvas.Top="40"
-                                   Width="155" Height="22"
-                                   Text="● OFF"
-                                   FontFamily="Segoe UI" FontSize="12" FontWeight="Bold"
-                                   Foreground="{DynamicResource BadBrush}"
-                                   TextTrimming="CharacterEllipsis">
-                            <TextBlock.Effect>
-                                <DropShadowEffect Color="Black" ShadowDepth="0" BlurRadius="0" Opacity="0.7"/>
-                            </TextBlock.Effect>
-                        </TextBlock>
+                        <DockPanel Canvas.Left="74" Canvas.Top="40" Width="162" Height="22">
+                            <TextBlock x:Name="GopherStatus" Text="OFF"
+                                       FontFamily="Segoe UI" FontSize="12" FontWeight="Bold"
+                                       Foreground="{DynamicResource BadBrush}">
+                                <TextBlock.Effect>
+                                    <DropShadowEffect Color="Black" ShadowDepth="0" BlurRadius="0" Opacity="0.7"/>
+                                </TextBlock.Effect>
+                            </TextBlock>
+                            <TextBlock x:Name="ControllerDetail" FontFamily="Segoe UI" FontSize="12"
+                                       TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextBrush}" Opacity="0.8"/>
+                        </DockPanel>
                         <Border x:Name="GopherHelp"
                                 Canvas.Left="240" Canvas.Top="22"
                                 Width="26" Height="26" CornerRadius="13"
@@ -253,66 +253,6 @@
                                        HorizontalAlignment="Center" VerticalAlignment="Center"
                                        TextTrimming="CharacterEllipsis"/>
                         </Border>
-                    </Canvas>
-                </Border>
-
-                <Border x:Name="DualSenseCard" Canvas.Left="18" Width="384" Height="112"
-                        CornerRadius="24" Background="{DynamicResource CardBrush}">
-                    <Border.Resources>
-                        <Style TargetType="Button">
-                            <Setter Property="Background" Value="{DynamicResource BtnBrush}"/>
-                            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
-                            <Setter Property="Cursor" Value="Hand"/>
-                            <Setter Property="FontWeight" Value="Bold"/>
-                            <Setter Property="Template">
-                                <Setter.Value>
-                                    <ControlTemplate TargetType="Button">
-                                        <Border x:Name="Pill" Background="{TemplateBinding Background}"
-                                                CornerRadius="17" BorderThickness="1" BorderBrush="Transparent">
-                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
-                                        <ControlTemplate.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="Pill" Property="BorderBrush" Value="{DynamicResource DimBrush}"/>
-                                            </Trigger>
-                                            <Trigger Property="IsEnabled" Value="False">
-                                                <Setter TargetName="Pill" Property="Opacity" Value="0.35"/>
-                                            </Trigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </Border.Resources>
-                    <Canvas>
-                        <TextBlock Canvas.Left="25" Canvas.Top="23" Text="&#xE7FC;"
-                                   FontFamily="Segoe MDL2 Assets" FontSize="23"
-                                   Foreground="{DynamicResource TextBrush}"/>
-                        <TextBlock Canvas.Left="74" Canvas.Top="10" Text="DualSense"
-                                   FontSize="17" FontWeight="Bold"
-                                   Foreground="{DynamicResource TextBrush}"/>
-                        <TextBlock x:Name="DualSenseStatus" Canvas.Left="74" Canvas.Top="40" Width="161"
-                                   Text="Desktop controls off" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
-                                   Foreground="{DynamicResource TextBrush}"/>
-                        <Border x:Name="DualSenseHelp" Canvas.Left="240" Canvas.Top="22"
-                                Width="26" Height="26" CornerRadius="13" Cursor="Hand"
-                                Background="{DynamicResource BtnBrush}">
-                            <TextBlock Text="?" FontSize="15" FontWeight="Bold"
-                                       Foreground="{DynamicResource TextBrush}"
-                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <Button x:Name="DualSenseButton" Canvas.Left="274" Canvas.Top="18"
-                                Width="92" Height="34" Content="Turn On" Click="OnDualSenseClick"
-                                AutomationProperties.Name="Toggle DualSense desktop controls"/>
-                        <Border Canvas.Left="74" Canvas.Top="63" Width="292" Height="1"
-                                Background="{DynamicResource TextBrush}" Opacity="0.15"/>
-                        <TextBlock x:Name="DualSenseTouchpadStatus" Canvas.Left="74" Canvas.Top="80" Width="193"
-                                   Text="Touchpad off" FontSize="12" FontWeight="SemiBold"
-                                   TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextBrush}"/>
-                        <Button x:Name="DualSenseTouchpadButton" Canvas.Left="274" Canvas.Top="72"
-                                Width="92" Height="32" Content="Turn On" Click="OnDualSenseTouchpadClick"
-                                ToolTip="Disable Touchpad Mouse in DualSense Client to avoid duplicate input."
-                                AutomationProperties.Name="Toggle DualSense touchpad mouse"/>
                     </Canvas>
                 </Border>
 

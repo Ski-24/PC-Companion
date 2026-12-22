@@ -9,7 +9,7 @@
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](#license)
 
 A lightweight Windows system-tray companion app (WPF, .NET 8). Left-click the tray icon
-to open a popup that anchors above the taskbar, with six feature cards plus two one-tap
+to open a popup that anchors above the taskbar, with five feature cards plus two one-tap
 "scene" buttons — and an optional Stream Deck plugin to drive it all from your deck.
 
 <p align="center">
@@ -22,21 +22,16 @@ to open a popup that anchors above the taskbar, with six feature cards plus two 
 
 Every card has an in-app **( ? ) Help** button; the descriptions below mirror it.
 
-- **Gopher360** — turn the Gopher360 driver on/off so your game controller acts as a
-  mouse/keyboard. Controls and cursor speed come from Gopher360's own `config.ini`; if the
-  cursor feels too fast or slow, tweak that config. (See the
-  [Gopher360 GitHub page](https://github.com/Tylemagne/Gopher360) for advanced controls.)
-
-- **DualSense** — Gopher360-style desktop controls for the PS5 controller over USB or Bluetooth.
-  In the DualSense card, turn on desktop controls to move the pointer with the left stick,
-  scroll vertically or horizontally with the right stick, and click or drag with Cross.
-  Square right-clicks, L3 middle-clicks, and Circle sends Enter. The D-pad sends arrow keys
-  to the active app.
-  Click a YouTube video to focus it, then **Left / Right** seek 5 seconds and **Up / Down**
-  change its volume. The separate touchpad switch enables one-finger pointer movement,
-  tap or press to click, and two-finger scrolling up, down, left, and right.
-  Use USB or Bluetooth with enhanced touch reports. For Bluetooth, keep DualSense
-  Client open and turn off its **Touchpad Mouse** to avoid duplicate input.
+- **Controller** — one switch enables Gopher360 and DualSense controls. On DualSense, the
+  left stick moves the pointer, the right stick scrolls, Cross clicks or drags, and the
+  D-pad sends arrow keys. Click a YouTube video to focus it before using the D-pad to seek
+  and change volume. Slide one finger on the touchpad to move, tap or press to click, and
+  slide two fingers to scroll vertically or horizontally. PC Companion requests Bluetooth
+  touch reports automatically when enabled. If you also use DualSense Client, turn off its
+  **Touchpad Mouse** and virtual controller to avoid duplicate input.
+  If an older DirectInput game loses access to the DualSense over Bluetooth, turn off the
+  Controller switch and power-cycle the controller before playing.
+  Gopher360 continues using its own `config.ini` for its controller mappings and cursor speed.
 
 - **Audio** — cycles the Windows default playback device through your configured outputs.
   Set **two** devices for a simple toggle, or add an optional **third** in **Settings** to
@@ -129,7 +124,7 @@ work (HDR, audio, Gopher360, modes…). Keys show live status read from the app.
   <img src="docs/screenshots/streamdeck.png" alt="PC Companion actions on a Stream Deck" width="430">
 </p>
 
-- **Keypad actions:** Show Popup, Move Apps, Bring Apps Back, Toggle Gopher360, Switch Audio, Prayer, Toggle HDR,
+- **Keypad actions:** Show Popup, Move Apps, Bring Apps Back, Toggle Gopher360 (Controller card), Switch Audio, Prayer, Toggle HDR,
   Toggle Auto HDR, Toggle Couch Mode, Toggle Morning Mode
 - **Stream Deck + dials:** Display Brightness, SDR Balance, Dim (software dim below the
   hardware floor; rotate to set 0–100%, push to open the popup)

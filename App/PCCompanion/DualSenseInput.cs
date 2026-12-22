@@ -71,6 +71,9 @@ internal sealed class DualSenseInput : IDisposable
     private const uint DualSense = 0x0CE6;
     private const uint DualSenseEdge = 0x0DF2;
     private const int GamepadTimeoutMs = 1500;
+    private const int EnhancedTouchGraceMs = 750;
+    private const int TouchActivationRetryMs = 2400;
+    private const int MaxTouchActivationAttempts = 2;
     private static readonly uint HeaderSize = (uint)Marshal.SizeOf<InputHeader>();
     private static readonly uint RegistrationSize = (uint)Marshal.SizeOf<Registration>();
     private static readonly uint ListEntrySize = (uint)Marshal.SizeOf<DeviceListEntry>();
@@ -136,15 +139,17 @@ internal sealed class DualSenseInput : IDisposable
     {
         if (_disposed || _touchpadEnabled == enabled) return;
         _touchpadEnabled = enabled;
-        if (enabled || !IsTouchpadAvailable) return;
+        if (enabled) return;
 
+        bool wasAvailable = IsTouchpadAvailable;
         _touchAvailableCount = 0;
         foreach (var (device, state) in _devices)
         {
-            if (state?.HasTouchData != true) continue;
+            if (state is null) continue;
+            CancelTouchActivation(state);
             ResetTouch(device, state);
         }
-        _onConnectionChanged?.Invoke();
+        if (wasAvailable) _onConnectionChanged?.Invoke();
     }
 
     private static Registration[] Registrations(uint flags, nint target) =>
@@ -220,6 +225,7 @@ internal sealed class DualSenseInput : IDisposable
         _connectedCount--;
         bool lostTouchpad = state.HasTouchData && --_touchAvailableCount == 0;
         bool lostGamepad = state.HasGamepadData && --_gamepadAvailableCount == 0;
+        CancelTouchActivation(state);
         ResetTouch(device, state);
         ResetGamepad(device, state);
         if (_connectedCount == 0 || lostTouchpad || lostGamepad) _onConnectionChanged?.Invoke();
@@ -306,20 +312,25 @@ internal sealed class DualSenseInput : IDisposable
 
     private void ProcessTouch(nint device, DeviceState state, ReadOnlySpan<byte> report)
     {
+        long now = Environment.TickCount64;
         if (!TryDecodeTouchReport(report, out var frame))
         {
             // Basic Bluetooth reports continue to carry the D-pad but omit contacts.
             if (state.HasTouchData)
             {
+                if (now - state.LastTouchReport < EnhancedTouchGraceMs) return;
                 _touchAvailableCount--;
                 ResetTouch(device, state);
                 if (!IsTouchpadAvailable) _onConnectionChanged?.Invoke();
             }
+            QueueTouchActivation(device, state, now);
             return;
         }
 
+        state.LastTouchReport = now;
         if (!state.HasTouchData)
         {
+            CancelTouchActivation(state);
             state.HasTouchData = true;
             if (++_touchAvailableCount == 1) _onConnectionChanged?.Invoke();
         }
@@ -333,6 +344,35 @@ internal sealed class DualSenseInput : IDisposable
         if (frame == state.TouchFrame) return;
         state.TouchFrame = frame;
         _onTouchChanged?.Invoke(device, frame);
+    }
+
+    private static void QueueTouchActivation(nint device, DeviceState state, long now)
+    {
+        if (state.TouchActivationAttempts >= MaxTouchActivationAttempts ||
+            state.TouchActivationTask is { IsCompleted: false }) return;
+        if (state.NextTouchActivation == 0)
+        {
+            // Let an already-running companion finish initializing the controller first.
+            state.NextTouchActivation = now + 300;
+            return;
+        }
+        if (now < state.NextTouchActivation) return;
+
+        state.TouchActivationAttempts++;
+        state.NextTouchActivation = now + TouchActivationRetryMs;
+        state.TouchActivationCancellation?.Dispose();
+        state.TouchActivationCancellation = new CancellationTokenSource();
+        var cancellation = state.TouchActivationCancellation.Token;
+        state.TouchActivationTask = Task.Run(() => DualSenseBluetoothTouch.Enable(device, cancellation));
+    }
+
+    private static void CancelTouchActivation(DeviceState state)
+    {
+        state.TouchActivationCancellation?.Cancel();
+        state.TouchActivationCancellation?.Dispose();
+        state.TouchActivationCancellation = null;
+        state.TouchActivationAttempts = 0;
+        state.NextTouchActivation = 0;
     }
 
     private void ResetTouch(nint device, DeviceState state)
@@ -452,6 +492,11 @@ internal sealed class DualSenseInput : IDisposable
         public bool HasTouchData { get; set; }
         public bool TouchArmed { get; set; }
         public DualSenseTouchFrame? TouchFrame { get; set; }
+        public long LastTouchReport { get; set; }
+        public long NextTouchActivation { get; set; }
+        public int TouchActivationAttempts { get; set; }
+        public Task? TouchActivationTask { get; set; }
+        public CancellationTokenSource? TouchActivationCancellation { get; set; }
     }
 
     [StructLayout(LayoutKind.Sequential)]
