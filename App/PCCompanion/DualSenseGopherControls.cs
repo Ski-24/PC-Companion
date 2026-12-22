@@ -7,7 +7,10 @@ internal sealed class DualSenseGopherControls : IDisposable
 {
     private const int InitialRepeatDelay = 375;
     private const int RepeatInterval = 180;
-    private const double CursorSpeed = 1000;
+    private const int BumperChordWindow = 150;
+    private const DualSenseButtons SpeedButtons = DualSenseButtons.L1 | DualSenseButtons.R1;
+    // Gopher360 v0.986's medium, high, and low ratios at the DualSense baseline.
+    private static readonly double[] CursorSpeeds = [1000, 1800, 800];
     private const double ScrollSpeed = 2400;
     private const uint MouseMove = 0x0001;
     private const uint VerticalWheel = 0x0800;
@@ -26,8 +29,6 @@ internal sealed class DualSenseGopherControls : IDisposable
         (DualSenseButtons.Circle, 0x0D, false),    // Enter
         (DualSenseButtons.Options, 0x5B, true),    // Windows
         (DualSenseButtons.R3, 0x71, false),        // F2
-        (DualSenseButtons.L1, 0xA6, true),         // Browser Back
-        (DualSenseButtons.R1, 0xA7, true),         // Browser Forward
         (DualSenseButtons.Create, 0xA8, true),     // Browser Refresh
     ];
     private static readonly (DualSenseDpad Direction, ushort VirtualKey)[] Arrows =
@@ -41,6 +42,7 @@ internal sealed class DualSenseGopherControls : IDisposable
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(16) };
     private readonly Dictionary<nint, DeviceState> _devices = new();
     private DualSenseButtons _heldMouseButtons;
+    private int _cursorSpeedIndex;
     private long _lastTick;
 
     public DualSenseGopherControls() => _timer.Tick += (_, _) => Tick();
@@ -63,9 +65,10 @@ internal sealed class DualSenseGopherControls : IDisposable
 
         var previous = state.Frame;
         state.Frame = current;
+        nint target = GetForegroundWindow();
+        UpdateBumpers(state, previous.Buttons, target);
         UpdateMouseButtons();
         var pressed = current.Buttons & ~previous.Buttons;
-        nint target = GetForegroundWindow();
         foreach (var (button, key, extended) in ShortcutButtons)
         {
             if ((pressed & button) != 0)
@@ -80,6 +83,43 @@ internal sealed class DualSenseGopherControls : IDisposable
         UpdateRepeat(state, 0x08, extended: false, current.RightTrigger > DualSenseGamepadFrame.TriggerDeadZone,
             previous.RightTrigger > DualSenseGamepadFrame.TriggerDeadZone, target);
         UpdateTimer();
+    }
+
+    private void UpdateBumpers(DeviceState state, DualSenseButtons previous, nint target)
+    {
+        var buttons = state.Frame.Buttons & SpeedButtons;
+        if (buttons == (previous & SpeedButtons)) return;
+
+        if (buttons == SpeedButtons)
+        {
+            state.SpeedChord = true;
+            state.PendingBumper = DualSenseButtons.None;
+            _cursorSpeedIndex = (_cursorSpeedIndex + 1) % CursorSpeeds.Length;
+            return;
+        }
+
+        if (state.SpeedChord)
+        {
+            // The last bumper from a chord should not send a browser shortcut.
+            state.SpeedChord = buttons != DualSenseButtons.None;
+            return;
+        }
+
+        if (state.PendingBumper != DualSenseButtons.None)
+            DispatchBumper(state);
+        if (buttons == DualSenseButtons.None) return;
+
+        // Let both bumper presses arrive before sending Browser Back or Forward.
+        state.PendingBumper = buttons;
+        state.BumperTarget = target;
+        state.BumperDeadline = Environment.TickCount64 + BumperChordWindow;
+    }
+
+    private static void DispatchBumper(DeviceState state)
+    {
+        ushort key = state.PendingBumper == DualSenseButtons.L1 ? (ushort)0xA6 : (ushort)0xA7;
+        TapKey(state.BumperTarget, key, extended: true);
+        state.PendingBumper = DualSenseButtons.None;
     }
 
     private void UpdateRepeat(DeviceState state, ushort key, bool extended, bool down, bool previous, nint target)
@@ -137,6 +177,8 @@ internal sealed class DualSenseGopherControls : IDisposable
         nint foreground = GetForegroundWindow();
         foreach (var state in _devices.Values)
         {
+            if (state.PendingBumper != DualSenseButtons.None && now >= state.BumperDeadline)
+                DispatchBumper(state);
             MoveSticks(state, elapsed);
             foreach (var (key, repeat) in state.Repeats)
             {
@@ -156,11 +198,12 @@ internal sealed class DualSenseGopherControls : IDisposable
         UpdateTimer();
     }
 
-    private static void MoveSticks(DeviceState state, double elapsed)
+    private void MoveSticks(DeviceState state, double elapsed)
     {
         var frame = state.Frame;
-        int dx = TakeDelta(ref state.CursorX, frame.LeftX, CursorSpeed * elapsed);
-        int dy = TakeDelta(ref state.CursorY, frame.LeftY, CursorSpeed * elapsed);
+        double cursorDistance = CursorSpeeds[_cursorSpeedIndex] * elapsed;
+        int dx = TakeDelta(ref state.CursorX, frame.LeftX, cursorDistance);
+        int dy = TakeDelta(ref state.CursorY, frame.LeftY, cursorDistance);
         if (dx != 0 || dy != 0) SendMouse(MouseMove, x: dx, y: dy);
         int wheelX = TakeDelta(ref state.WheelX, frame.RightX, ScrollSpeed * elapsed);
         int wheelY = TakeDelta(ref state.WheelY, frame.RightY, ScrollSpeed * elapsed);
@@ -223,8 +266,13 @@ internal sealed class DualSenseGopherControls : IDisposable
     {
         public DualSenseGamepadFrame Frame { get; set; } = frame;
         public Dictionary<ushort, RepeatState> Repeats { get; } = new();
+        public DualSenseButtons PendingBumper;
+        public nint BumperTarget;
+        public long BumperDeadline;
+        public bool SpeedChord;
         public double CursorX, CursorY, WheelX, WheelY;
         public bool NeedsTicks =>
+            PendingBumper != DualSenseButtons.None ||
             Math.Abs(Frame.LeftX - DualSenseGamepadFrame.StickCenter) > DualSenseGamepadFrame.StickDeadZone ||
             Math.Abs(Frame.LeftY - DualSenseGamepadFrame.StickCenter) > DualSenseGamepadFrame.StickDeadZone ||
             Math.Abs(Frame.RightX - DualSenseGamepadFrame.StickCenter) > DualSenseGamepadFrame.StickDeadZone ||

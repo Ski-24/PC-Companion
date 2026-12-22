@@ -22,15 +22,16 @@ to open a popup that anchors above the taskbar, with five feature cards plus two
 
 Every card has an in-app **( ? ) Help** button; the descriptions below mirror it.
 
-- **Controller** — one switch enables Gopher360 and DualSense controls. On DualSense, the
+- **Controller to Mouse** — one switch enables Gopher360 and DualSense controls. On DualSense, the
   left stick moves the pointer, the right stick scrolls, Cross clicks or drags, and the
-  D-pad sends arrow keys. Click a YouTube video to focus it before using the D-pad to seek
+  D-pad sends arrow keys. Press **L1 + R1** together to cycle through three pointer speeds.
+  Click a YouTube video to focus it before using the D-pad to seek
   and change volume. Slide one finger on the touchpad to move, tap or press to click, and
   slide two fingers to scroll vertically or horizontally. PC Companion requests Bluetooth
   touch reports automatically when enabled. If you also use DualSense Client, turn off its
   **Touchpad Mouse** and virtual controller to avoid duplicate input.
   If an older DirectInput game loses access to the DualSense over Bluetooth, turn off the
-  Controller switch and power-cycle the controller before playing.
+  Controller to Mouse switch and power-cycle the controller before playing.
   Gopher360 continues using its own `config.ini` for its controller mappings and cursor speed.
 
 - **Audio** — cycles the Windows default playback device through your configured outputs.
@@ -124,7 +125,7 @@ work (HDR, audio, Gopher360, modes…). Keys show live status read from the app.
   <img src="docs/screenshots/streamdeck.png" alt="PC Companion actions on a Stream Deck" width="430">
 </p>
 
-- **Keypad actions:** Show Popup, Move Apps, Bring Apps Back, Toggle Gopher360 (Controller card), Switch Audio, Prayer, Toggle HDR,
+- **Keypad actions:** Show Popup, Move Apps, Bring Apps Back, Toggle Gopher360 (Controller to Mouse card), Switch Audio, Prayer, Toggle HDR,
   Toggle Auto HDR, Toggle Couch Mode, Toggle Morning Mode
 - **Stream Deck + dials:** Display Brightness, SDR Balance, Dim (software dim below the
   hardware floor; rotate to set 0–100%, push to open the popup)

@@ -3037,6 +3037,7 @@ public partial class PopupWindow : Window
     private const string HelpGopher =
         "Turn on Gopher360 and DualSense desktop controls together. " +
         "On DualSense, the left stick moves the pointer, the right stick scrolls, Cross clicks, and the D-pad sends arrow keys. " +
+        "Press L1 and R1 together to cycle through three pointer speeds. " +
         "Tap the touchpad to click or slide two fingers to scroll. " +
         "If DualSense Client is open, turn off its Touchpad Mouse and virtual controller to avoid duplicate input.";
 

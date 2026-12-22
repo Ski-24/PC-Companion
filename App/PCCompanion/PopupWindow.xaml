@@ -202,7 +202,7 @@
                            FontFamily="Segoe UI" FontSize="18" FontWeight="Bold"
                            Foreground="{DynamicResource TextBrush}"/>
 
-                <!-- Controller card -->
+                <!-- Controller to Mouse card -->
                 <Border x:Name="GopherCard"
                         Canvas.Left="18" Canvas.Top="18"
                         Width="384" Height="70"
@@ -219,8 +219,8 @@
                                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Grid>
                         <TextBlock Canvas.Left="74" Canvas.Top="10"
-                                   Width="155" Height="28"
-                                   Text="Controller"
+                                   Width="164" Height="28"
+                                   Text="Controller to Mouse"
                                    FontFamily="Segoe UI" FontSize="17" FontWeight="Bold"
                                    Foreground="{DynamicResource TextBrush}"/>
                         <DockPanel Canvas.Left="74" Canvas.Top="40" Width="162" Height="22">
