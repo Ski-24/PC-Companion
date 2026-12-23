@@ -124,7 +124,7 @@ public partial class PopupWindow : Window
         ["Audio"]   = 70,
         ["Display"] = 100,
         ["Prayer"]  = 80,
-        ["MoveApps"] = 174,
+        ["MoveApps"] = 96,
     };
     private Dictionary<string, Border> _cardBorders = null!;
 
@@ -156,7 +156,7 @@ public partial class PopupWindow : Window
             ["MoveApps"] = MoveAppsCard,
         };
         LayoutCards();
-        InitializeMoveAppsCard();
+        UpdateMoveAppsControls();
         _dualSense = new DualSenseControls(UpdateControllerCard);
         InitializeControllerControls();
 
@@ -186,6 +186,23 @@ public partial class PopupWindow : Window
         // Builds the prayer module, or shows the "Set up in Settings" hint if Country/City
         // are unset. Single source of truth for the prayer card (also used after edits).
         ReinitPrayerModule();
+        AppSettings.ResetCompleted += OnSettingsReset;
+    }
+
+    private void OnSettingsReset()
+    {
+        // The tray reuses this window. Drop the old timer and cached selections
+        // immediately so closing an open settings panel cannot restore them.
+        ReinitPrayerModule();
+        if (Themes.TryGetValue(AppSettings.Current.Theme, out var theme))
+            ApplyThemePalette(theme);
+        if (_editMode) ExitEditMode();
+        if (_settingsExpanded)
+        {
+            RefreshSettingsPanel();
+            AnimateSettingsHeight(_settingsContentH);
+        }
+        RefreshState();
     }
 
     // Loads the embedded app icon into the header logo image, picking a crisp frame for the
@@ -212,6 +229,7 @@ public partial class PopupWindow : Window
 
     public void ShowPopup()
     {
+        if (!IsVisible) AppWindowMover.CaptureForeground();
         PositionWindow();
         // Pre-populate HDR state before the window becomes visible so there is no
         // intermediate "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬ÂÃƒâ€šÃ‚Â ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â·ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â·ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â·" flash. HdrDetector.IsEnabled() is a fast Win32
@@ -237,7 +255,7 @@ public partial class PopupWindow : Window
     {
         _pendingUpdate = info;
         if (_updateDismissed) return;                 // user closed it this session — stay quiet
-        UpdateBannerText.Text = $"Update {info.Tag} available — click to see what's new";
+        UpdateBannerText.Text = $"Update {info.Tag} available · What's new";
         UpdateBanner.Visibility = Visibility.Visible;
     }
 
@@ -247,10 +265,9 @@ public partial class PopupWindow : Window
     {
         e.Handled = true;
         if (_pendingUpdate is null) return;
-        UpdateNotesTitle.Text       = $"What's new in {_pendingUpdate.Tag}";
-        UpdateNotesText.Text        = FormatReleaseNotes(_pendingUpdate.Notes);
-        UpdateNotesInstallText.Text = "Update now";
-        UpdateNotesPopup.IsOpen     = true;
+        CancelAutoHide();
+        HideHelp();
+        UpdateNotesPopup.Toggle(_pendingUpdate.Tag, FormatReleaseNotes(_pendingUpdate.Notes));
     }
 
     // GitHub release bodies are Markdown; render them as tidy plain text (strip heading
@@ -272,32 +289,26 @@ public partial class PopupWindow : Window
         return sb.ToString().Trim();
     }
 
-    private async void OnUpdateNotesInstall(object sender, MouseButtonEventArgs e)
+    private async void OnUpdateNotesInstall(object? sender, EventArgs e)
     {
-        e.Handled = true;
         if (_pendingUpdate is null) return;
-        _actionInProgress = true;                     // keep the popup open during the download
+        UpdateNotesPopup.SetProgress("Downloading…");
         try
         {
             // The notes popup is the confirmation, so skip the extra Yes/No prompt.
             await UpdateService.DownloadInstallAsync(_pendingUpdate, this,
-                s => { UpdateNotesInstallText.Text = s; UpdateBannerText.Text = s; });
-            // On success the installer relaunches the app; if it failed/cancelled, restore labels.
-            UpdateNotesInstallText.Text = "Update now";
-            UpdateBannerText.Text = $"Update {_pendingUpdate.Tag} available — click to see what's new";
+                s => { UpdateNotesPopup.SetProgress(s); UpdateBannerText.Text = s; });
         }
-        finally { _actionInProgress = false; }
+        finally
+        {
+            // Let the user retry after a failed/cancelled download.
+            UpdateNotesPopup.SetProgress(null);
+            UpdateBannerText.Text = $"Update {_pendingUpdate.Tag} available · What's new";
+        }
     }
 
-    private void OnUpdateNotesClose(object sender, MouseButtonEventArgs e)
+    private void OnUpdateNotesGitHub(object? sender, EventArgs e)
     {
-        e.Handled = true;
-        UpdateNotesPopup.IsOpen = false;
-    }
-
-    private void OnUpdateNotesGitHub(object sender, MouseButtonEventArgs e)
-    {
-        e.Handled = true;
         if (_pendingUpdate is null) return;
         try
         {
@@ -333,6 +344,13 @@ public partial class PopupWindow : Window
 
     private void OnPopupPreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
+        // Also handle clicks in our own window if the global hook is unavailable.
+        if (UpdateNotesPopup.IsOpen)
+        {
+            if (UpdateNotesPopup.Child.IsMouseOver) return;
+            if (!UpdateBanner.IsMouseOver || e.ChangedButton != MouseButton.Left)
+                UpdateNotesPopup.IsOpen = false;
+        }
         var p = e.GetPosition(PopupBorder);
         bool insideVisiblePopup =
             p.X >= 0 && p.Y >= 0 &&
@@ -524,7 +542,6 @@ public partial class PopupWindow : Window
         if (IsVisible) { InstallMouseHook(); return; }
         RemoveMouseHook();
         _autoHideTimer.Stop();
-        _nextAppTimer.Stop();
         HideHelp();
         UpdateNotesPopup.IsOpen = false;   // don't leave the "What's new" popup floating after hide
 
@@ -551,7 +568,12 @@ public partial class PopupWindow : Window
     protected override void OnDeactivated(EventArgs e)
     {
         base.OnDeactivated(e);
-        if (_actionInProgress || _settingsExpanded || _editMode || UpdateNotesPopup.IsOpen) return;
+        if (UpdateNotesPopup.IsOpen)
+        {
+            if (_mouseHook != IntPtr.Zero) return;
+            UpdateNotesPopup.IsOpen = false; // fall back to deactivation if the hook failed
+        }
+        if (_actionInProgress || _settingsExpanded || _editMode) return;
         HidePopupFromUser();
     }
 
@@ -641,6 +663,8 @@ public partial class PopupWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        AppSettings.ResetCompleted -= OnSettingsReset;
+        _prayerModule?.Dispose();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         base.OnClosed(e);
     }
@@ -778,6 +802,13 @@ public partial class PopupWindow : Window
 
     private void LayoutCards()
     {
+        // A display read can finish after Edit was opened. Keep hidden cards
+        // available for re-adding and leave an in-progress drag where it is.
+        if (_editMode)
+        {
+            if (_dragCard is null) LayoutCardsForEdit();
+            return;
+        }
         var cards = AppSettings.Current.Cards;
         EnsureAllCards(cards);
 
@@ -1799,9 +1830,10 @@ public partial class PopupWindow : Window
     private void DismissIfOutside(int xPx, int yPx)
     {
         if (!IsVisible) return;
-        if (_actionInProgress || _settingsExpanded || _editMode || HelpPopup.IsOpen || UpdateNotesPopup.IsOpen) return;
         try
         {
+            if (UpdateNotesPopup.HandleScreenClick(new Point(xPx, yPx))) return;
+            if (_actionInProgress || _settingsExpanded || _editMode || HelpPopup.IsOpen) return;
             Point tl = PopupBorder.PointToScreen(new Point(0, 0));
             Point br = PopupBorder.PointToScreen(new Point(PopupBorder.ActualWidth, PopupBorder.ActualHeight));
             bool inside = xPx >= tl.X && xPx <= br.X && yPx >= tl.Y && yPx <= br.Y;
@@ -2123,10 +2155,11 @@ public partial class PopupWindow : Window
             BuildSliderToggleRow("Online Times (Qatar)", y, AppSettings.Current.Prayer.UseOnlineTimes,
                 () => ToggleOnlineTimes()); y += 32;
 
-            // Iqama alarm: on/off toggle + volume slider. The slider plays a short
-            // preview on release so you can hear the level you picked.
+            // The switch saves a preference. Only an enabled card can play audio.
             bool iqamaOn = AppSettings.Current.Prayer.PlayIqamaSound;
-            BuildSliderToggleRow("Iqama Sound", y, iqamaOn, () => ToggleIqamaSound()); y += 32;
+            string iqamaLabel = PrayerAlarm.CardEnabled(AppSettings.Current)
+                ? "Iqama Sound" : "Iqama Sound (card hidden)";
+            BuildSliderToggleRow(iqamaLabel, y, iqamaOn, ToggleIqamaSound); y += 32;
 
             if (iqamaOn)
             {
@@ -2163,8 +2196,7 @@ public partial class PopupWindow : Window
                     cfg.Prayer.IqamaVolume = volSlider.Value / 100.0;
                     cfg.Save();
                     AppSettings.Invalidate();
-                    ReinitPrayerModule();
-                    IqamaSound.Play((float)(volSlider.Value / 100.0));
+                    IqamaSound.Play(PrayerAlarm.Volume(AppSettings.Current));
                 };
                 Add(volSlider);
                 Add(volLabel);
@@ -2369,11 +2401,11 @@ public partial class PopupWindow : Window
 
     private static void EnsureAllCards(List<CardConfig> cards)
     {
-        // New/unknown cards default to VISIBLE so a freshly-added card shows up; the user can
-        // hide it in Edit mode. (Cards already in the list keep whatever Visible the user chose.)
+        // Keep an omitted Prayer card silent until explicitly added in Edit.
+        // Fresh installs already include it, with the sound off by default.
         foreach (var id in CardHeights.Keys)
             if (!cards.Any(c => c.Id == id))
-                cards.Add(new CardConfig { Id = id, Visible = true });
+                cards.Add(new CardConfig { Id = id, Visible = id != "Prayer" });
     }
 
     private void BuildSliderToggleRow(string label, double y, bool enabled, Action onClick)
@@ -2684,15 +2716,17 @@ public partial class PopupWindow : Window
         RefreshSettingsPanel();
     }
 
-    // Toggles the iqama alarm sound. Reinit picks the change up immediately.
+    // Sound changes don't require a new online fetch or a second timer.
     private void ToggleIqamaSound()
     {
         var cfg = AppSettings.Current;
         cfg.Prayer.PlayIqamaSound = !cfg.Prayer.PlayIqamaSound;
         cfg.Save();
         AppSettings.Invalidate();
-        ReinitPrayerModule();
+        _prayerModule?.ResetAlarmClock();
+        if (!cfg.Prayer.PlayIqamaSound) IqamaSound.Stop();
         RefreshSettingsPanel();
+        AnimateSettingsHeight(_settingsContentH);
     }
 
     private void OnPrayerCountrySelect(string countryName)
@@ -3062,7 +3096,7 @@ public partial class PopupWindow : Window
         "adhan passes it counts down to that prayer's iqama. " +
         "For Qatar, official times are fetched online (Ministry of Awqaf) when available, " +
         "otherwise they're calculated offline. Iqama = adhan + your per-prayer offsets. " +
-        "Adjust offsets to match your local mosque or timetable.";
+        "Hiding this card mutes Iqama Sound until you add it back.";
 
     private void AttachHelpEvents()
     {
@@ -3071,10 +3105,10 @@ public partial class PopupWindow : Window
         AttachHelp(HdrHelp,    HelpHdr);
         AttachHelp(PrayerHelp, HelpPrayer);
         AttachHelp(MoveAppsHelp,
-            "Click Next to browse apps with windows outside the second monitor. " +
-            "Click Move or double-click Next to send the app shown to that monitor. " +
-            "Use the lower Next button to browse apps on the second monitor, then click Bring Back to return the selection to the primary monitor. " +
-            "Browser tabs travel with their windows.");
+            "Move All sends windows to the second display and opens minimized windows. " +
+            "Bring Back returns only the windows moved in this session. " +
+            "The active app, fullscreen windows and detected games stay put. " +
+            "Some windowed games may go undetected.");
 
         HelpPopupBorder.MouseEnter += (_, _) => _helpHideTimer?.Stop();
         HelpPopupBorder.MouseLeave += (_, _) => StartHelpHideDelay();
@@ -3121,7 +3155,12 @@ public partial class PopupWindow : Window
     protected override void OnPreviewKeyDown(System.Windows.Input.KeyEventArgs e)
     {
         base.OnPreviewKeyDown(e);
-        if (e.Key == Key.Escape && HelpPopup.IsOpen)
+        if (e.Key == Key.Escape && UpdateNotesPopup.IsOpen)
+        {
+            UpdateNotesPopup.IsOpen = false;
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape && HelpPopup.IsOpen)
         {
             HideHelp();
             e.Handled = true;
@@ -3140,7 +3179,6 @@ public partial class PopupWindow : Window
     private void EnterEditMode()
     {
         _editMode = true;
-        _nextAppTimer.Stop();
         UpdateMoveAppsControls();
         EditModeText.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
         EditModeText.Text = "Done";
@@ -3199,7 +3237,6 @@ public partial class PopupWindow : Window
         "Audio"   => (240, 22),
         "Display" => (240, 15),
         "Prayer"  => (150, 27),
-        "MoveApps" => (224, 22),
         _         => (240, 22),
     };
 
@@ -3268,6 +3305,13 @@ public partial class PopupWindow : Window
         card.Visible = !card.Visible;
         cfg.Save();
         AppSettings.Invalidate();
+
+        if (cardId == "Prayer")
+        {
+            _prayerModule?.ResetAlarmClock();
+            if (!card.Visible) IqamaSound.Stop();
+            if (_settingsExpanded && _sectionExpanded["Prayer"]) RefreshSettingsPanel();
+        }
 
         RemoveEditOverlays();
         SetActionBtnOpacity(0.25);

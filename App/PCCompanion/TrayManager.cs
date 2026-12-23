@@ -19,7 +19,7 @@ sealed class TrayManager : IDisposable
 
         _tray = new NotifyIcon
         {
-            Text    = "PC Companion",
+            Text    = "PC Companion by Ski-24",
             Visible = true,
             Icon    = LoadIcon(),
         };
@@ -30,16 +30,19 @@ sealed class TrayManager : IDisposable
         menu.Items.Add("Open PC Companion",   null, (_, _) => OpenPopup());
         menu.Items.Add("Diagnostics / About", null, (_, _) => OpenDiagnostics());
         menu.Items.Add("Check for Updates…",  null, (_, _) => CheckForUpdates(interactive: true));
+        menu.Items.Add("Copy GitHub link",    null, (_, _) => CopyProjectLink());
         menu.Items.Add("Open Logs Folder",    null, (_, _) => OpenLogsFolder());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit",                null, (_, _) => System.Windows.Application.Current.Shutdown());
         _tray.ContextMenuStrip = menu;
     }
 
-    // Background check at startup: silent if up-to-date or offline, a tray balloon if an
-    // update is available (clicking it starts the one-click install).
-    public void StartupUpdateCheck()
+    // The first popup can open before the delayed startup check. Share the throttle
+    // so those paths never race to populate the banner or issue duplicate requests.
+    public void CheckForUpdatesIfDue()
     {
+        if (_pendingUpdate is not null ||
+            DateTimeOffset.UtcNow - _lastUpdateCheck < TimeSpan.FromMinutes(30)) return;
         _lastUpdateCheck = DateTimeOffset.UtcNow;
         CheckForUpdates(interactive: false);
     }
@@ -62,18 +65,11 @@ sealed class TrayManager : IDisposable
                 }
                 else
                 {
-                    // New version vs. one we already flagged this session? Balloon only on a
-                    // change (so re-checks on every popup-open don't keep re-ballooning), but
-                    // always (re)show the persistent banner — ShowUpdateAvailable is idempotent.
-                    bool isNew = _pendingUpdate is null || _pendingUpdate.Version != result.Info!.Version;
                     _pendingUpdate = result.Info;
                     _popup.ShowUpdateAvailable(result.Info!);
-                    if (isNew)
-                    {
-                        _tray.BalloonTipTitle = "PC Companion update available";
-                        _tray.BalloonTipText  = $"Version {result.Info!.Tag} is ready. Click to install.";
-                        _tray.ShowBalloonTip(8000);
-                    }
+                    _tray.BalloonTipTitle = "PC Companion update available";
+                    _tray.BalloonTipText  = $"Version {result.Info!.Tag} is ready. Click to install.";
+                    _tray.ShowBalloonTip(8000);
                 }
                 break;
 
@@ -119,6 +115,17 @@ sealed class TrayManager : IDisposable
         _diag.Activate();
     }
 
+    private static void CopyProjectLink()
+    {
+        try { System.Windows.Forms.Clipboard.SetText(UpdateService.ProjectUrl); }
+        catch (Exception ex)
+        {
+            Logger.Log($"CopyProjectLink: {ex.Message}");
+            MessageBox.Show("Couldn't copy the link. Find PC Companion at\n" + UpdateService.ProjectUrl,
+                "PC Companion", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+    }
+
     private static void OpenLogsFolder()
     {
         try
@@ -148,14 +155,7 @@ sealed class TrayManager : IDisposable
     {
         if (_popup.IsVisible)
         {
-            // Re-check on open (throttled) so the banner appears even when a release happened
-            // after the one-shot startup check. Skipped while an update is already pending.
-            if (_pendingUpdate is null &&
-                DateTimeOffset.UtcNow - _lastUpdateCheck > TimeSpan.FromMinutes(30))
-            {
-                _lastUpdateCheck = DateTimeOffset.UtcNow;
-                CheckForUpdates(interactive: false);
-            }
+            CheckForUpdatesIfDue();
             return;
         }
         _suppressShow = true;

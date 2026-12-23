@@ -2,7 +2,7 @@
 	"$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
 	"UUID": "com.abdulla.pccompanion",
 	"Name": "PC Companion",
-	"Version": "0.1.0.4",
+	"Version": "0.1.0.5",
 	"Author": "Abdulla",
 	"Description": "Open PC Companion, move apps between displays, and control audio, HDR, and more from your Stream Deck.",
 	"Category": "PC Companion",
@@ -34,6 +34,22 @@
 			"States": [
 				{
 					"Image": "imgs/actions/show-popup/key",
+					"TitleAlignment": "bottom"
+				}
+			]
+		},
+		{
+			"Name": "Move All Apps",
+			"UUID": "com.abdulla.pccompanion.move-all-apps",
+			"Icon": "imgs/actions/move-apps/icon",
+			"Tooltip": "Move background apps to the second display. Press again to bring them back. Skips the active app and detected games.",
+			"Controllers": ["Keypad"],
+			"PropertyInspectorPath": "ui/exe-path.html",
+			"SupportedInMultiActions": false,
+			"States": [
+				{
+					"Image": "imgs/actions/move-apps/key",
+					"Title": "Move All",
 					"TitleAlignment": "bottom"
 				}
 			]

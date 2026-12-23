@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text.Json;
 
 namespace PCCompanion;
@@ -103,31 +104,93 @@ class AppSettings
     };
 
     private static readonly string _path = Path.Combine(AppPaths.Config, "settings.json");
+    private static readonly object _gate = new();
     private static AppSettings? _cache;
+    // A background audio operation can still hold settings from before a reset
+    // or a failed load. Don't let it overwrite the newer or unreadable file.
+    private static int _generation;
+    private int _loadedGeneration = _generation;
+    private bool _readOnly;
+    private static string? _backupName;
+    public static string? StorageWarning => Current._readOnly
+        ? "Could not read or back up settings. Changes will not be saved."
+        : _backupName is null ? null : $"Settings recovered with defaults. Previous file saved as {_backupName}.";
+    public static event Action? ResetCompleted;
 
     // Bump when adding a migration in Migrate(). Fresh installs are stamped with this so
     // they never re-run past migrations.
     private const int CurrentSettingsVersion = 2;
 
-    public static AppSettings Current => _cache ??= Load();
-    public static void Invalidate() => _cache = null;
+    public static AppSettings Current
+    {
+        get { lock (_gate) return _cache ??= Load(); }
+    }
+
+    public static void Invalidate()
+    {
+        lock (_gate) _cache = null;
+    }
+
+    private static AppSettings Defaults() => new() { SettingsVersion = CurrentSettingsVersion };
+
+    public static void Reset()
+    {
+        lock (_gate)
+        {
+            if (Current._readOnly)
+                throw new IOException("The previous settings could not be read or backed up. Check the Config folder first.");
+            var defaults = Defaults();
+            defaults.WriteAtomic();
+            defaults._loadedGeneration = ++_generation;
+            _cache = defaults;
+            _backupName = null;
+        }
+        ResetCompleted?.Invoke();
+    }
 
     private static AppSettings Load()
     {
         try
         {
-            if (File.Exists(_path))
+            using var doc = JsonDocument.Parse(File.ReadAllText(_path));
+            var s = doc.RootElement.Deserialize<AppSettings>();
+            // Explicit JSON nulls bypass C# property initializers.
+            if (s is null || s.Prayer is null || s.Couch is null || s.Morning is null ||
+                s.Theme is null || s.DisplaySdrBrightness is null ||
+                s.Cards is null || s.Cards.Any(c => c?.Id is null))
+                throw new JsonException("Missing required settings.");
+            // An older file may contain an alarm preference but no card list.
+            // Never infer consent to play from the fresh-install card defaults.
+            if (!doc.RootElement.TryGetProperty(nameof(Cards), out _))
+                s.Cards.RemoveAll(card => card.Id == "Prayer");
+            if (s.Migrate()) s.Save();
+            return s;
+        }
+        catch (FileNotFoundException) { return Defaults(); }
+        catch (DirectoryNotFoundException) { return Defaults(); }
+        catch (JsonException ex)
+        {
+            // Preserve the exact input before startup can save controller defaults.
+            // File.Replace backs up the damaged destination as part of replacement.
+            var backup = $"settings.invalid-{Guid.NewGuid():N}.json";
+            try
             {
-                var s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(_path));
-                if (s is not null)
-                {
-                    if (s.Migrate()) s.Save();   // persist any one-time migrations
-                    return s;
-                }
+                var defaults = Defaults();
+                defaults.WriteAtomic(Path.Combine(AppPaths.Config, backup));
+                defaults._loadedGeneration = ++_generation;
+                _backupName = backup;
+                Logger.Log($"Settings parse: {ex.Message} Previous file saved as {backup}.");
+                return defaults;
             }
+            catch (Exception error) { Logger.Log($"Settings recovery: {error.Message}"); }
         }
         catch (Exception ex) { Logger.Log($"Settings load: {ex.Message}"); }
-        return new AppSettings { SettingsVersion = CurrentSettingsVersion };
+
+        // A transient read error is not evidence of an empty configuration.
+        _generation++;
+        var fallback = Defaults();
+        fallback._readOnly = true;
+        return fallback;
     }
 
     // One-time, version-gated migrations for an existing settings file. Returns true if
@@ -161,16 +224,43 @@ class AppSettings
         return changed;
     }
 
+    // An audio switch can finish after the user has changed another card.
+    // Never save a stale copy of the entire settings file just to update a device ID.
+    public void SaveIfCurrent()
+    {
+        lock (_gate)
+            if (ReferenceEquals(this, _cache)) Save();
+    }
+
     public void Save()
     {
+        lock (_gate)
+        {
+            if (_readOnly || _loadedGeneration != _generation) return;
+            try
+            {
+                WriteAtomic();
+                _cache = this;
+                Logger.Log($"Settings saved: {Device1Label} / {Device2Label}");
+            }
+            catch (Exception ex) { Logger.Log($"Settings save: {ex.Message}"); }
+        }
+    }
+
+    private void WriteAtomic(string? backup = null)
+    {
+        Directory.CreateDirectory(AppPaths.Config);
+        string temp = Path.Combine(AppPaths.Config, $"settings.{Guid.NewGuid():N}.tmp");
         try
         {
-            Directory.CreateDirectory(AppPaths.Config);
-            File.WriteAllText(_path, JsonSerializer.Serialize(this,
+            File.WriteAllText(temp, JsonSerializer.Serialize(this,
                 new JsonSerializerOptions { WriteIndented = true }));
-            _cache = this;
-            Logger.Log($"Settings saved: {Device1Label} / {Device2Label}");
+            if (backup is null) File.Move(temp, _path, overwrite: true);
+            else File.Replace(temp, _path, backup);
         }
-        catch (Exception ex) { Logger.Log($"Settings save: {ex.Message}"); }
+        finally
+        {
+            if (File.Exists(temp)) File.Delete(temp);
+        }
     }
 }

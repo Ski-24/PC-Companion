@@ -22,7 +22,7 @@ type MoveAppsKey = {
 	busy: boolean;
 };
 
-type MoveAppsCommandPrefix = "move-apps" | "bring-apps-back";
+type MoveAppsCommandPrefix = "move-apps" | "bring-apps-back" | "move-apps:all";
 
 abstract class AppTransferAction extends SingletonAction<CommandSettings> {
 	private readonly keys = new Map<string, MoveAppsKey>();
@@ -48,6 +48,12 @@ abstract class AppTransferAction extends SingletonAction<CommandSettings> {
 	override async onKeyDown(ev: KeyDownEvent<CommandSettings>): Promise<void> {
 		const key = this.keys.get(ev.action.id);
 		if (!key || key.busy || ev.payload.isInMultiAction) return;
+
+		if (this.commandPrefix === "move-apps:all") {
+			// Never reverse the direction shown on a key if the desktop has changed.
+			await this.run(key, key.state?.selection ?? "auto", ev.payload.settings.exePath);
+			return;
+		}
 
 		if (key.press) {
 			const { timer, selection } = key.press;
@@ -78,10 +84,13 @@ abstract class AppTransferAction extends SingletonAction<CommandSettings> {
 				await startCompanion(exePath);
 				state = await firstAvailableState(this.commandPrefix);
 			}
+			if (this.commandPrefix === "move-apps:all" && command === "auto" && state.selection)
+				state = await requestState(this.commandPrefix, state.selection);
 			await this.render(key, state);
 			if (this.keys.get(key.action.id) !== key) return;
-			if (command.startsWith("move:") && state.moved) await key.action.showOk();
-			else if (command.startsWith("move:") || !state.app) await key.action.showAlert();
+			const transfer = command.startsWith("move:") || this.commandPrefix === "move-apps:all";
+			if (transfer && state.moved) await key.action.showOk();
+			else if (transfer || !state.app) await key.action.showAlert();
 		} catch (err) {
 			streamDeck.logger.debug(`${this.defaultTitle} command failed`, err);
 			await this.render(key).catch(() => undefined);
@@ -114,6 +123,13 @@ abstract class AppTransferAction extends SingletonAction<CommandSettings> {
 			key.title = title;
 		}
 		key.state = state;
+	}
+}
+
+@action({ UUID: "com.abdulla.pccompanion.move-all-apps" })
+export class MoveAllApps extends AppTransferAction {
+	constructor() {
+		super("move-apps:all", "Move All");
 	}
 }
 

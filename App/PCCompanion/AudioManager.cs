@@ -29,7 +29,7 @@ static class AudioManager
                 SetSlotId(s, n, m.Id); SetSlotLabel(s, n, Norm(m.Name)); updated = true;
             }
         }
-        if (updated) { s.Save(); AppSettings.Invalidate(); }
+        if (updated) s.SaveIfCurrent();
 
         // Which configured slot is currently active (by ID, then normalized name)?
         int curSlot = CurrentSlot(s, currentId, devices.FirstOrDefault(d => d.Id == currentId).Name ?? "");
@@ -73,7 +73,7 @@ static class AudioManager
         bool snap = false;
         if (curSlot > 0 && currentId != SlotId(s, curSlot)) { SetSlotId(s, curSlot, currentId); snap = true; }
         if (workedId != SlotId(s, targetSlot))              { SetSlotId(s, targetSlot, workedId); snap = true; }
-        if (snap) { s.Save(); AppSettings.Invalidate(); }
+        if (snap) s.SaveIfCurrent();
 
         Logger.Log($"AudioManager: switched to {targetLabel}");
     }

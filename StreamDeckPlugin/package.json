@@ -1,6 +1,6 @@
 {
 	"name": "com.abdulla.pccompanion",
-	"version": "0.1.0.4",
+	"version": "0.1.0.5",
 	"description": "Open PC Companion, move apps between displays, and control audio, HDR, and more from Stream Deck.",
 	"type": "module",
 	"scripts": {
@@ -8,13 +8,13 @@
 		"watch": "rollup -c -w --watch.onEnd=\"streamdeck restart com.abdulla.pccompanion\""
 	},
 	"dependencies": {
-		"@elgato/streamdeck": "^2.0.0"
+		"@elgato/streamdeck": "3.0.9"
 	},
 	"devDependencies": {
-		"@elgato/cli": "^1.0.0",
+		"@elgato/cli": "^1.10.8",
 		"@rollup/plugin-commonjs": "^28.0.0",
 		"@rollup/plugin-node-resolve": "^15.0.0",
-		"@rollup/plugin-terser": "^0.4.4",
+		"@rollup/plugin-terser": "^1.1.0",
 		"@rollup/plugin-typescript": "^12.0.0",
 		"@tsconfig/node20": "^20.0.0",
 		"@types/node": "20.x",

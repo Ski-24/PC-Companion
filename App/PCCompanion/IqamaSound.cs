@@ -9,12 +9,20 @@ namespace PCCompanion;
 static class IqamaSound
 {
     private static WaveOutEvent? _output;
-    private static IDisposable?  _reader;
-    private static readonly object _gate = new();
+
+    public static void Stop()
+    {
+        // PlaybackStopped owns disposal even when stopped early.
+        var output = Interlocked.Exchange(ref _output, null);
+        try { output?.Stop(); }
+        catch (Exception ex) { Logger.Log($"IqamaSound.Stop: {ex.Message}"); }
+    }
 
     // volume: 0.0 (silent) .. 1.0 (full).
-    public static void Play(float volume = 1.0f)
+    public static void Play(float volume)
     {
+        Stop();
+        if (volume <= 0) return;
         try
         {
             using var res = Assembly.GetExecutingAssembly().GetManifestResourceStream("iqama.mp3");
@@ -27,21 +35,26 @@ static class IqamaSound
 
             var reader = new Mp3FileReader(ms);
             var output = new WaveOutEvent();
-            output.Init(reader);
-            output.Volume = Math.Clamp(volume, 0f, 1f);
-            output.PlaybackStopped += (_, _) =>
+            void Release()
             {
+                // The previous clip can finish after a new one has started.
+                Interlocked.CompareExchange(ref _output, null, output);
                 try { output.Dispose(); reader.Dispose(); ms.Dispose(); } catch { }
-            };
-
-            lock (_gate)
-            {
-                try { _output?.Stop(); _output?.Dispose(); _reader?.Dispose(); } catch { }
-                _output = output;
-                _reader = reader;
             }
 
-            output.Play();
+            try
+            {
+                output.Init(reader);
+                output.Volume = Math.Clamp(volume, 0f, 1f);
+                output.PlaybackStopped += (_, _) => Release();
+                _output = output;
+                output.Play();
+            }
+            catch
+            {
+                Release(); // no PlaybackStopped event if the device cannot start
+                throw;
+            }
             Logger.Log("IqamaSound: playing iqama alarm.");
         }
         catch (Exception ex) { Logger.Log($"IqamaSound.Play: {ex.Message}"); }

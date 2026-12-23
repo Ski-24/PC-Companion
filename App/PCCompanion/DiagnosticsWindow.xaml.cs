@@ -117,12 +117,10 @@ public partial class DiagnosticsWindow : Window
 
         try
         {
-            var file = Path.Combine(AppPaths.Config, "settings.json");
-            if (File.Exists(file)) File.Delete(file);
-            AppSettings.Invalidate();
+            AppSettings.Reset();
             Logger.Log("Settings reset to defaults (Diagnostics).");
             MessageBox.Show(
-                "Settings reset to defaults.\nReopen the popup or restart PC Companion to see the changes.",
+                "Settings reset to defaults. Current controller, audio output and display states are unchanged.",
                 "PC Companion", MessageBoxButton.OK, MessageBoxImage.Information);
             GatherAndShow();
         }

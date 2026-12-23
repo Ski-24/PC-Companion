@@ -13,13 +13,19 @@
 ; ============================================================================
 
 #define MyAppName        "PC Companion"
-#define MyAppVersion     "1.0.33"
+#define MyAppVersion     "1.0.34"
 #define MyAppPublisher   "Abdulla"
 #define MyAppExeName     "PCCompanion.exe"
 #define RepoRoot         SourcePath + "\.."
 #define PublishDir       RepoRoot + "\publish"
 #define PluginFolderName "com.abdulla.pccompanion.sdPlugin"
 #define PluginSourceDir  RepoRoot + "\StreamDeckPlugin\" + PluginFolderName
+#if !FileExists(PluginSourceDir + "\bin\plugin.js")
+  #error Build the Stream Deck plugin before compiling the installer.
+#endif
+#if !FileExists(PublishDir + "\" + MyAppExeName)
+  #error Publish the Windows app before compiling the installer.
+#endif
 
 [Setup]
 ; A fixed AppId is what lets a re-run detect an existing install and update/repair
@@ -28,7 +34,19 @@ AppId={{815B203A-9B01-4426-9674-D462E5BB818C}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
+AppPublisherURL=https://github.com/Ski-24/PC-Companion
+AppSupportURL=https://github.com/Ski-24/PC-Companion/issues
+AppUpdatesURL=https://github.com/Ski-24/PC-Companion/releases/latest
+VersionInfoProductName=PC Companion by Ski-24
 VersionInfoVersion={#MyAppVersion}
+; Let Windows identify the installed files in use. Do not force-kill every
+; process named PCCompanion.exe (which can include another development build).
+CloseApplications=yes
+RestartApplications=no
+#ifdef SignRelease
+SignTool=PCCompanionSign
+SignedUninstaller=yes
+#endif
 
 ; Per-user, no UAC. Inno registers the uninstaller under HKCU so it still shows up
 ; in Control Panel > Programs and Features and Settings > Apps as "PC Companion".
@@ -56,6 +74,7 @@ Name: "startup";      Description: "Start {#MyAppName} when I sign in to Windows
 Name: "streamdeck";   Description: "Install Stream Deck support (PC Companion plugin)";     GroupDescription: "Stream Deck:";     Flags: unchecked
 
 [Files]
+Source: "{#RepoRoot}\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 ; --- Main app: the whole self-contained publish output (EXE + WPF native DLLs).
 ;     .pdb is debug-only and not needed at runtime.
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -131,16 +150,6 @@ begin
             ((GStreamDeckDecision = StreamDeckInstall) and WizardIsTaskSelected('streamdeck'));
 end;
 
-// Close any running instance before we overwrite the EXE (it would otherwise be locked).
-function PrepareToInstall(var NeedsRestart: Boolean): String;
-var
-  ResultCode: Integer;
-begin
-  Exec(ExpandConstant('{cmd}'), '/C taskkill /IM {#MyAppExeName} /F',
-       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Result := '';
-end;
-
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
@@ -165,18 +174,25 @@ begin
 end;
 
 // ---- Uninstall ------------------------------------------------------------------
+function InitializeUninstall(): Boolean;
+begin
+  Result := False;
+  while CheckForMutexes('PCCompanion_SingleInstance') do
+  begin
+    if UninstallSilent then Exit;
+    if MsgBox('Right-click PC Companion in the system tray and choose Exit, then click Retry.',
+        mbInformation, MB_RETRYCANCEL) <> IDRETRY then Exit;
+  end;
+  Result := True;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   PluginDir, ConfigDir: String;
-  ResultCode: Integer;
   InstalledByUs: Cardinal;
 begin
   if CurUninstallStep = usUninstall then
   begin
-    // Make sure the app isn't running so its files can be removed.
-    Exec(ExpandConstant('{cmd}'), '/C taskkill /IM {#MyAppExeName} /F',
-         '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-
     // Stream Deck support — only offer to remove the plugin if THIS installer placed it
     // (marker written at install time). Ask, default Yes. Never touch other plugins.
     PluginDir := StreamDeckPluginDir;

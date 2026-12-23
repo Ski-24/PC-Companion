@@ -96,7 +96,7 @@ public partial class App
         // Quietly check GitHub for a newer release a few seconds after startup (so launch
         // isn't slowed / network isn't hit immediately). Surfaces a tray balloon if found.
         Task.Delay(TimeSpan.FromSeconds(4)).ContinueWith(_ =>
-            Dispatcher.BeginInvoke(new Action(() => _tray?.StartupUpdateCheck())));
+            Dispatcher.BeginInvoke(new Action(() => _tray?.CheckForUpdatesIfDue())));
 
         // Honor this launch's own intent.
         if (command is not null)

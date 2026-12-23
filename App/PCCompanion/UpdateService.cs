@@ -1,13 +1,14 @@
 using System.IO;
 using System.Net.Http;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
 
 namespace PCCompanion;
 
 // Checks GitHub Releases for a newer version, downloads the installer asset, and runs it
-// silently. The Inno Setup installer is per-user (no UAC), kills the running app, updates
+// silently. The Inno Setup installer is per-user (no UAC), updates
 // in place, and relaunches it — so "update now" is a single click with no admin prompt.
 //
 // Backend = the project's public GitHub releases:
@@ -16,21 +17,23 @@ static class UpdateService
 {
     private const string Owner = "Ski-24";
     private const string Repo  = "PC-Companion";
+    public const string ProjectUrl = "https://github.com/" + Owner + "/" + Repo;
     private const string LatestReleaseApi =
         "https://api.github.com/repos/" + Owner + "/" + Repo + "/releases/latest";
 
     // Human-facing releases page for a given tag (used by the in-app "What's new" popup).
     public static string ReleasePageUrl(string tag) =>
-        $"https://github.com/{Owner}/{Repo}/releases/tag/{tag}";
+        $"{ProjectUrl}/releases/tag/{tag}";
 
     public enum Status { UpToDate, UpdateAvailable, Failed }
 
-    public sealed record UpdateInfo(Version Version, string Tag, string DownloadUrl, long Size, string AssetName, string Notes);
+    public sealed record UpdateInfo(Version Version, string Tag, string DownloadUrl, long Size, string AssetName, string Notes, string Sha256);
 
     public sealed record CheckResult(Status Status, UpdateInfo? Info, string? Error);
 
     // GitHub requires a User-Agent. One shared client, configured once.
     private static readonly HttpClient Http = CreateClient();
+    private static int _installing;
 
     private static HttpClient CreateClient()
     {
@@ -65,38 +68,7 @@ static class UpdateService
 
             await using var stream = await resp.Content.ReadAsStreamAsync();
             using var doc = await JsonDocument.ParseAsync(stream);
-            var root = doc.RootElement;
-
-            string tag = root.TryGetProperty("tag_name", out var t) ? (t.GetString() ?? "") : "";
-            if (!TryParseTag(tag, out var remote))
-                return new CheckResult(Status.Failed, null, $"Could not parse release tag '{tag}'");
-
-            string notes = root.TryGetProperty("body", out var b) ? (b.GetString() ?? "") : "";
-
-            // Find the .exe installer asset.
-            string url = "", assetName = "";
-            long size = 0;
-            if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var a in assets.EnumerateArray())
-                {
-                    string name = a.TryGetProperty("name", out var n) ? (n.GetString() ?? "") : "";
-                    if (!name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
-                    url       = a.TryGetProperty("browser_download_url", out var u) ? (u.GetString() ?? "") : "";
-                    size      = a.TryGetProperty("size", out var s) ? s.GetInt64() : 0;
-                    assetName = name;
-                    break;
-                }
-            }
-
-            if (remote <= CurrentVersion)
-                return new CheckResult(Status.UpToDate, null, null);
-
-            if (string.IsNullOrEmpty(url))
-                return new CheckResult(Status.Failed, null, "Latest release has no installer (.exe) asset");
-
-            Logger.Log($"UpdateService: update available {CurrentVersion} -> {remote} ({assetName}, {size} bytes)");
-            return new CheckResult(Status.UpdateAvailable, new UpdateInfo(remote, tag, url, size, assetName, notes), null);
+            return ParseRelease(doc.RootElement, CurrentVersion);
         }
         catch (Exception ex)
         {
@@ -105,51 +77,93 @@ static class UpdateService
         }
     }
 
-    // "v1.0.2" / "1.0.2" -> Version(1,0,2). Tolerates a leading 'v' and trailing junk.
-    private static bool TryParseTag(string tag, out Version version)
+    // Resolve only the canonical installer for a stable release. Never use an
+    // arbitrary asset name as a local path or run a helper uploaded alongside it.
+    internal static CheckResult ParseRelease(JsonElement root, Version current)
     {
-        version = new Version(0, 0, 0);
-        if (string.IsNullOrWhiteSpace(tag)) return false;
-        tag = tag.Trim().TrimStart('v', 'V');
-        // Keep only the leading dotted-number portion.
-        int i = 0;
-        while (i < tag.Length && (char.IsDigit(tag[i]) || tag[i] == '.')) i++;
-        tag = tag[..i];
-        if (!Version.TryParse(tag, out var v)) return false;
-        version = Normalize(v);
-        return true;
+        string tag = root.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "";
+        var number = tag.StartsWith('v') ? tag[1..] : tag;
+        if (!Version.TryParse(number, out var remote) || remote.Build < 0 ||
+            remote.Revision >= 0 || number != remote.ToString())
+            return new(Status.Failed, null, "Unrecognized release version.");
+        if (remote <= current) return new(Status.UpToDate, null, null);
+
+        string name = $"PCCompanion-Setup-{remote}.exe";
+        string url = $"{ProjectUrl}/releases/download/{tag}/{name}";
+        if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var a in assets.EnumerateArray())
+            {
+                if (!a.TryGetProperty("name", out var n) || n.GetString() != name ||
+                    !a.TryGetProperty("browser_download_url", out var u) || u.GetString() != url ||
+                    !a.TryGetProperty("size", out var s) || !s.TryGetInt64(out long size) || size <= 0 ||
+                    !a.TryGetProperty("digest", out var d) || d.GetString() is not { } digest ||
+                    digest.Length != 71 || !digest.StartsWith("sha256:", StringComparison.Ordinal) ||
+                    !digest[7..].All(char.IsAsciiHexDigit)) continue;
+
+                string notes = root.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "";
+                return new(Status.UpdateAvailable, new UpdateInfo(remote, tag, url, size, name, notes, digest[7..]), null);
+            }
+        }
+        return new(Status.Failed, null, "The release has no matching installer with a SHA-256 checksum.");
     }
 
-    // Downloads the installer to the temp folder, reporting 0..1 progress. Returns the path.
-    public static async Task<string> DownloadAsync(UpdateInfo info, IProgress<double>? progress, CancellationToken ct = default)
+    internal static async Task CopyVerifiedAsync(Stream source, Stream dest, UpdateInfo info,
+        IProgress<double>? progress, CancellationToken ct)
     {
-        string dest = Path.Combine(Path.GetTempPath(), info.AssetName);
-
-        using var resp = await Http.GetAsync(info.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
-        resp.EnsureSuccessStatusCode();
-
-        long total = resp.Content.Headers.ContentLength ?? info.Size;
-        await using var src = await resp.Content.ReadAsStreamAsync(ct);
-        await using var dst = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None);
-
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = new byte[81920];
         long read = 0;
         int n;
-        while ((n = await src.ReadAsync(buffer, ct)) > 0)
+        int lastPercent = -1;
+        while ((n = await source.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
         {
-            await dst.WriteAsync(buffer.AsMemory(0, n), ct);
             read += n;
-            if (total > 0) progress?.Report((double)read / total);
+            if (read > info.Size) throw new InvalidDataException("Installer exceeds the published size.");
+            hash.AppendData(buffer, 0, n);
+            await dest.WriteAsync(buffer.AsMemory(0, n), ct).ConfigureAwait(false);
+            var fraction = (double)read / info.Size;
+            if ((int)(fraction * 100) != lastPercent)
+            {
+                lastPercent = (int)(fraction * 100);
+                progress?.Report(fraction);
+            }
         }
+        if (read != info.Size || !Convert.ToHexString(hash.GetHashAndReset()).Equals(info.Sha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Installer is incomplete or its checksum does not match GitHub.");
+    }
 
-        Logger.Log($"UpdateService: downloaded update to {dest} ({read} bytes)");
-        return dest;
+    private static async Task<string> DownloadAsync(UpdateInfo info, IProgress<double>? progress)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(10));
+        var ct = timeout.Token;
+        using var resp = await Http.GetAsync(info.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+        resp.EnsureSuccessStatusCode();
+        if (resp.Content.Headers.ContentLength is long length && length != info.Size)
+            throw new InvalidDataException("Installer size does not match GitHub.");
+
+        await using var src = await resp.Content.ReadAsStreamAsync(ct);
+        string dir = Directory.CreateTempSubdirectory("PCCompanion-").FullName;
+        string path = Path.Combine(dir, info.AssetName);
+        try
+        {
+            await using var dst = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                bufferSize: 81920, useAsync: true);
+            await CopyVerifiedAsync(src, dst, info, progress, ct);
+            return path;
+        }
+        catch
+        {
+            try { File.Delete(path); Directory.Delete(dir); }
+            catch (Exception ex) { Logger.Log($"Update cleanup: {ex.Message}"); }
+            throw;
+        }
     }
 
     // Runs the downloaded installer silently. The installer closes the running app, updates
     // the files in place, and relaunches it (--startup) — see the WizardSilent [Run] entry
     // in PCCompanion.iss. We exit right after launching so our EXE isn't locked.
-    public static void LaunchInstallerAndExit(string installerPath)
+    private static void LaunchInstallerAndExit(string installerPath)
     {
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
         {
@@ -186,17 +200,25 @@ static class UpdateService
     // returns false. `setStatus` receives progress/status text for the calling UI.
     public static async Task<bool> DownloadInstallAsync(UpdateInfo info, Window? owner, Action<string>? setStatus)
     {
+        if (Interlocked.Exchange(ref _installing, 1) != 0)
+        {
+            setStatus?.Invoke("Update already in progress");
+            return false;
+        }
+        bool downloading = true;
         try
         {
             setStatus?.Invoke("Downloading… 0%");
-            var progress = new Progress<double>(p => setStatus?.Invoke($"Downloading… {p:P0}"));
+            var progress = new Progress<double>(p => { if (downloading) setStatus?.Invoke($"Downloading… {p:P0}"); });
             string path = await DownloadAsync(info, progress);
+            downloading = false;
             setStatus?.Invoke("Installing…");
             LaunchInstallerAndExit(path);
             return true;
         }
         catch (Exception ex)
         {
+            downloading = false;
             Logger.Log($"UpdateService.DownloadInstall: {ex.Message}");
             setStatus?.Invoke("Update failed");
             string err = "Could not download or start the update:\n\n" + ex.Message +
@@ -205,5 +227,6 @@ static class UpdateService
             else               MessageBox.Show(owner, err, "PC Companion Update", MessageBoxButton.OK, MessageBoxImage.Error);
             return false;
         }
+        finally { Interlocked.Exchange(ref _installing, 0); }
     }
 }

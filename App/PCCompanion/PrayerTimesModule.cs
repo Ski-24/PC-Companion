@@ -8,16 +8,13 @@ class PrayerTimesModule : IDisposable
     private readonly MoiPrayerProvider?       _online;   // non-null only for Qatar + UseOnlineTimes
     private readonly TimeZoneInfo             _tz;
     private readonly bool                     _use24;
-    private readonly bool                     _iqamaSound;
-    private readonly float                    _iqamaVolume;
+    private bool _disposed;
 
     private DispatcherTimer? _ticker;
     private PrayerDailyData? _today;
     private PrayerDailyData? _tomorrow;
 
-    // Location-local time of the previous tick. An iqama that falls in (_lastCheck, now]
-    // has just arrived → play the alarm. Starts null so nothing historical fires on launch.
-    private DateTime? _lastCheck;
+    private DateTime _lastCheck;
 
     // Fires on the UI thread: (statusLine, countdownLine)
     public event Action<string, string>? Updated;
@@ -26,8 +23,6 @@ class PrayerTimesModule : IDisposable
     {
         _calc       = new CalculatedPrayerProvider(cfg);
         _use24       = cfg.Use24Hour;
-        _iqamaSound  = cfg.PlayIqamaSound;
-        _iqamaVolume = (float)Math.Clamp(cfg.IqamaVolume, 0.0, 1.0);
 
         // Official online times are Qatar-only; everyone else (and Qatar with online off)
         // uses the offline calculation.
@@ -43,12 +38,19 @@ class PrayerTimesModule : IDisposable
             TimeZoneInfo.TryConvertIanaIdToWindowsId(cfg.Timezone, out var winId);
             _tz = TimeZoneInfo.FindSystemTimeZoneById(winId ?? "UTC");
         }
+        ResetAlarmClock();
     }
+
+    // Don't ring for a prayer that passed while the card or sound was disabled.
+    public void ResetAlarmClock() =>
+        _lastCheck = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, _tz);
 
     public async Task InitializeAsync()
     {
         try  { await LoadAsync(); }
         catch (Exception ex) { Logger.Log($"PrayerModule.Init: {ex.Message}"); }
+        // A settings change can dispose this module during the online fetch.
+        if (_disposed) return;
         try  { StartTicker(); }
         catch (Exception ex) { Logger.Log($"PrayerModule.Init ticker: {ex.Message}"); }
     }
@@ -63,6 +65,7 @@ class PrayerTimesModule : IDisposable
         PrayerDailyData? data = null;
         if (_online is not null)
             data = await _online.TryGetTodayAsync(today);
+        if (_disposed) return;
 
         _today    = data ?? _calc.GetForDate(today);
         _tomorrow = _calc.GetForDate(today.AddDays(1));
@@ -90,6 +93,7 @@ class PrayerTimesModule : IDisposable
                 if (dateRolled || onlineRetry)
                     await LoadAsync();
 
+                if (_disposed) return;
                 CheckIqamaAlarm();
                 FireUpdate();
             }
@@ -101,6 +105,7 @@ class PrayerTimesModule : IDisposable
 
     private void FireUpdate()
     {
+        if (_disposed) return;
         var d = Application.Current?.Dispatcher;
         if (d is not null && !d.CheckAccess())
         {
@@ -122,21 +127,10 @@ class PrayerTimesModule : IDisposable
         var prev = _lastCheck;
         _lastCheck = now;
 
-        if (!_iqamaSound || prev is null) return;              // skip startup / disabled
-        if (now.Date != prev.Value.Date)  return;              // date rolled — avoid spurious fire
-        if (_today?.Prayers is not { Count: > 0 }) return;
-
-        foreach (var p in _today.Prayers)
-        {
-            if (!TimeOnly.TryParse(p.Iqama, out var iqama)) continue;
-            var iqamaAt = now.Date + iqama.ToTimeSpan();
-            if (iqamaAt > prev.Value && iqamaAt <= now)
-            {
-                Logger.Log($"PrayerModule: {p.Name} iqama reached — sounding alarm.");
-                IqamaSound.Play(_iqamaVolume);
-                break;
-            }
-        }
+        var volume = PrayerAlarm.Volume(AppSettings.Current);
+        if (volume <= 0 || PrayerAlarm.DuePrayer(_today, prev, now) is not { } prayer) return;
+        Logger.Log($"PrayerModule: {prayer.Name} iqama reached — sounding alarm.");
+        IqamaSound.Play(volume);
     }
 
     private (string status, string countdown) BuildDisplay()
@@ -202,6 +196,9 @@ class PrayerTimesModule : IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
         _ticker?.Stop();
+        Updated = null;
+        IqamaSound.Stop();
     }
 }

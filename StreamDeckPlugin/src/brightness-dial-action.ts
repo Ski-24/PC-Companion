@@ -26,7 +26,7 @@ export abstract class BrightnessDialAction extends SingletonAction<CommandSettin
 		return true;
 	}
 
-	private readonly dials = new Set<DialAction<CommandSettings>>();
+	private readonly dials = new Map<string, DialAction<CommandSettings>>();
 	private localValue: number | undefined;
 	private displayId: string | null | undefined;
 	private optimisticUntil = 0;
@@ -36,8 +36,9 @@ export abstract class BrightnessDialAction extends SingletonAction<CommandSettin
 	private commandInFlight = false;
 
 	override async onWillAppear(ev: WillAppearEvent<CommandSettings>): Promise<void> {
-		const dial = ev.action as DialAction<CommandSettings>;
-		this.dials.add(dial);
+		if (!ev.action.isDial()) return;
+		const dial = ev.action;
+		this.dials.set(dial.id, dial);
 		activeDials.add(this);
 		await dial.setFeedbackLayout("$B1");
 		await dial.setTriggerDescription({
@@ -48,7 +49,7 @@ export abstract class BrightnessDialAction extends SingletonAction<CommandSettin
 	}
 
 	override onWillDisappear(ev: WillDisappearEvent<CommandSettings>): void {
-		this.dials.delete(ev.action as DialAction<CommandSettings>);
+		this.dials.delete(ev.action.id);
 		if (this.dials.size === 0) activeDials.delete(this);
 	}
 
@@ -100,7 +101,7 @@ export abstract class BrightnessDialAction extends SingletonAction<CommandSettin
 	private async setFeedback(value: number): Promise<void> {
 		const clamped = this.clamp(value);
 		const display = this.formatValue(clamped);
-		await Promise.all([...this.dials].map((dial) => dial.setFeedback({
+		await Promise.all([...this.dials.values()].map((dial) => dial.setFeedback({
 			title: this.label,
 			value: display,
 			indicator: Math.round(((clamped - this.min) / (this.max - this.min)) * 100),

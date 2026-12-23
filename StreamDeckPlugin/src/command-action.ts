@@ -122,16 +122,18 @@ export abstract class CommandAction extends SingletonAction<CommandSettings> {
 	protected readonly statusKey?: keyof PcStatus;
 	protected readonly showPending: boolean = false;
 
-	private readonly keys = new Set<KeyAction<CommandSettings>>();
+	// willDisappear provides a fresh ActionContext. Match the ID across both events.
+	private readonly keys = new Map<string, KeyAction<CommandSettings>>();
 
 	override async onWillAppear(ev: WillAppearEvent<CommandSettings>): Promise<void> {
-		this.keys.add(ev.action as KeyAction<CommandSettings>);
+		if (!ev.action.isKey()) return;
+		this.keys.set(ev.action.id, ev.action);
 		activeActions.add(this);
 		await this.refreshTitle();
 	}
 
 	override onWillDisappear(ev: WillDisappearEvent<CommandSettings>): void {
-		this.keys.delete(ev.action as KeyAction<CommandSettings>);
+		this.keys.delete(ev.action.id);
 		if (this.keys.size === 0) activeActions.delete(this);
 	}
 
@@ -161,7 +163,7 @@ export abstract class CommandAction extends SingletonAction<CommandSettings> {
 		const status = await readStatus();
 		const state = this.stateFromStatus(status);
 		const image = renderIcon(this.icon, this.label, state);
-		await Promise.all([...this.keys].map((key) => Promise.all([
+		await Promise.all([...this.keys.values()].map((key) => Promise.all([
 			key.setImage(image),
 			key.setTitle(""),
 		])));

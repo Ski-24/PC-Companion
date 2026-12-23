@@ -1,6 +1,4 @@
 using System.Windows;
-using System.Windows.Input;
-using System.Windows.Threading;
 
 namespace PCCompanion;
 
@@ -41,43 +39,30 @@ public partial class PopupWindow
         }
     }
 
-    private DispatcherTimer _nextAppTimer = null!;
     private readonly AppSelection _moveApps = new(false);
     private readonly AppSelection _bringAppsBack = new(true);
+    private MoveAllSnapshot _batch = new(null, false, 0, 0);
     private bool _movingApp;
-    private bool _nextClickFromMouse;
     private string? _moveAppsFeedback;
-
-    private void InitializeMoveAppsCard()
-    {
-        _nextAppTimer = new DispatcherTimer
-        {
-            Interval = TimeSpan.FromMilliseconds(System.Windows.Forms.SystemInformation.DoubleClickTime),
-        };
-        _nextAppTimer.Tick += (_, _) =>
-        {
-            _nextAppTimer.Stop();
-            SelectNextMoveApp();
-        };
-        UpdateMoveAppsControls();
-    }
 
     private void RefreshMoveAppsWhenVisible()
     {
         if (_movingApp || !AppSettings.Current.Cards.Any(card => card.Id == "MoveApps" && card.Visible))
             return;
 
-        _nextAppTimer.Stop();
-        _moveApps.Refresh(_moveApps.App?.Executable, cycle: false);
-        _bringAppsBack.Refresh(_bringAppsBack.App?.Executable, cycle: false);
         _moveAppsFeedback = null;
-        UpdateMoveAppsControls();
+        RefreshBatch();
     }
 
-    private void SelectNextApp(AppSelection selection)
+    private void RefreshBatch()
     {
-        selection.Refresh(selection.App?.Executable, cycle: true);
-        _moveAppsFeedback = null;
+        try { _batch = AppWindowMover.GetAllSnapshot(); }
+        catch (Exception ex)
+        {
+            Logger.Log($"Move Apps scan: {ex.Message}");
+            _batch = new(null, false, 0, 0);
+            _moveAppsFeedback = "Couldn't check displays. Reopen to retry.";
+        }
         UpdateMoveAppsControls();
     }
 
@@ -85,112 +70,88 @@ public partial class PopupWindow
 
     private void UpdateMoveAppsControls()
     {
-        UpdateAppRow(_moveApps, MoveAppsSelection, MoveAppsDestination, NextAppButton, MoveAppButton);
-        UpdateAppRow(_bringAppsBack, BringAppsBackSelection, BringAppsBackDestination,
-            NextBringBackAppButton, BringBackAppButton);
-        MoveAppsFeedback.Text = _moveAppsFeedback ??
-            (_moveApps.Snapshot.Destination is null ? "Connect a second display in Extend mode" : "");
+        var display = _batch.Destination;
+        MoveAppButton.Content = _movingApp ? "Moving…" : _batch.BringBack ? "Bring Back" : "Move All";
+        MoveAppButton.IsEnabled = !_editMode && !_movingApp && display is not null && _batch.WindowCount > 0;
+        MoveAppsDestination.Text = display is null ? "No second display" :
+            _batch.BringBack ? "To primary display" : $"To display {display.SourceName.Split("DISPLAY")[^1]}";
+        MoveAppsDestination.ToolTip = display?.Label;
+        MoveAppButton.ToolTip = _batch.BringBack
+            ? "Return moved windows to their original positions"
+            : "Move background windows and restore minimized ones";
+        MoveAppsFeedback.Text = _moveAppsFeedback ?? (display is null
+            ? "Connect a second display in Extend mode."
+            : (_batch.WindowCount == 0 ? "No windows to move" : $"{WindowCount(_batch.WindowCount)} ready") +
+              (_batch.ProtectedCount > 0 ? $"  ·  {_batch.ProtectedCount} protected" : ""));
         MoveAppsFeedback.ToolTip = MoveAppsFeedback.Text;
-    }
-
-    private void UpdateAppRow(AppSelection selection, System.Windows.Controls.TextBlock appText,
-        System.Windows.Controls.TextBlock destinationText, System.Windows.Controls.Button next,
-        System.Windows.Controls.Button move)
-    {
-        var app = selection.App;
-        var destination = selection.Snapshot.Destination;
-        appText.Text = app?.Name ?? (selection.BringBack ? "No apps to bring back" : "No apps to move");
-        appText.ToolTip = app is null ? null : $"{app.Name} ({Path.GetFileName(app.Executable)})";
-        destinationText.Text = destination is null ? "" :
-            (selection.BringBack ? "To primary" : $"To {destination.Label}") +
-            (app is null ? "" : $"  •  {WindowCount(app.WindowCount)}");
-        destinationText.ToolTip = destination is null ? null :
-            selection.BringBack ? "To " + destination.Label : destinationText.Text;
-        bool ready = !_editMode && !_movingApp;
-        next.IsEnabled = ready && destination is not null;
-        move.IsEnabled = ready && app is not null;
-    }
-
-    private async void OnNextAppMouseDown(object sender, MouseButtonEventArgs e)
-    {
-        if (!_nextAppTimer.IsEnabled) return;
-        _nextAppTimer.Stop();
-        if (e.ClickCount == 2)
-        {
-            e.Handled = true;
-            await MoveSelectedAppAsync(_moveApps);
-            return;
-        }
-        SelectNextMoveApp();
-    }
-
-    private void OnNextAppClick(object sender, RoutedEventArgs e)
-    {
-        if (_nextClickFromMouse)
-        {
-            _nextClickFromMouse = false;
-            _nextAppTimer.Start();
-        }
-        else
-            SelectNextMoveApp();
-    }
-
-    private void OnNextAppMouseUp(object sender, MouseButtonEventArgs e)
-    {
-        _nextClickFromMouse = NextAppButton.IsPressed && NextAppButton.IsMouseOver;
-    }
-
-    private void SelectNextMoveApp()
-    {
-        if (!_editMode && !_movingApp && IsVisible)
-            SelectNextApp(_moveApps);
     }
 
     private async void OnMoveAppClick(object sender, RoutedEventArgs e)
     {
-        _nextAppTimer.Stop();
-        await MoveSelectedAppAsync(_moveApps);
+        await MoveBatchAsync();
     }
 
-    private void OnNextBringBackAppClick(object sender, RoutedEventArgs e)
+    private async Task<bool> MoveBatchAsync()
     {
-        if (!_editMode && !_movingApp && IsVisible)
-            SelectNextApp(_bringAppsBack);
-    }
-
-    private async void OnBringBackAppClick(object sender, RoutedEventArgs e)
-    {
-        _nextAppTimer.Stop();
-        await MoveSelectedAppAsync(_bringAppsBack);
+        if (_editMode || _movingApp || _batch.Destination is null || _batch.WindowCount == 0) return false;
+        _movingApp = true;
+        _moveAppsFeedback = _batch.BringBack ? "Returning windows…" : "Moving windows…";
+        UpdateMoveAppsControls();
+        try
+        {
+            // The mover rechecks foreground, display identity and direction before touching any windows.
+            var result = await AppWindowMover.MoveAllAsync(_batch);
+            string verb = _batch.BringBack ? "Returned" : "Moved";
+            _moveAppsFeedback = result switch
+            {
+                { DestinationMissing: true } => "The display or window list changed. Try again.",
+                { Requested: 0 } => "No eligible windows left.",
+                _ when result.Moved == result.Requested => $"{verb} {WindowCount(result.Moved)}" +
+                    (_batch.ProtectedCount > 0 ? $"  ·  {_batch.ProtectedCount} protected" : ""),
+                _ => $"{verb} {result.Moved} of {WindowCount(result.Requested)}."
+            };
+            return result.Moved > 0 && result.Moved == result.Requested;
+        }
+        catch (Exception ex)
+        {
+            Logger.Log($"Move All Apps: {ex.Message}");
+            _moveAppsFeedback = "Couldn't move windows. Try again.";
+            return false;
+        }
+        finally
+        {
+            _movingApp = false;
+            RefreshBatch();
+        }
     }
 
     internal async Task<MoveAppsKeyState> HandleMoveAppsKeyCommand(string command, bool bringBack)
     {
-        var selection = bringBack ? _bringAppsBack : _moveApps;
+        string action = command[(bringBack ? BringAppsBackKeyPrefix.Length : MoveAppsKeyPrefix.Length)..];
         bool moved = false;
-        if (!_movingApp && !_editMode)
+        if (!bringBack && action.StartsWith("all:", StringComparison.Ordinal))
         {
-            string action = command[(bringBack ? BringAppsBackKeyPrefix.Length : MoveAppsKeyPrefix.Length)..];
-            if (action == "next")
+            if (!_movingApp && !_editMode)
             {
-                if (!bringBack) _nextAppTimer.Stop();
-                SelectNextApp(selection);
+                if (!IsVisible) AppWindowMover.CaptureForeground();
+                RefreshBatch();
+                if (action == (_batch.BringBack ? "all:return" : "all:send"))
+                    moved = await MoveBatchAsync();
             }
-            else if (action == "status")
-            {
-                if (bringBack || !_nextAppTimer.IsEnabled)
-                {
-                    selection.Refresh(selection.App?.Executable, cycle: false);
-                    UpdateMoveAppsControls();
-                }
-            }
-            else if (selection.App is not null && action == "move:" + selection.Token)
-            {
-                _nextAppTimer.Stop();
-                moved = await MoveSelectedAppAsync(selection);
-            }
+            bool ready = !_movingApp && !_editMode && _batch.WindowCount > 0;
+            return new(ready ? (_batch.BringBack ? "Bring Back" : "Move All") : null,
+                ready ? (_batch.BringBack ? "return" : "send") : null, _batch.Destination is not null, moved);
         }
 
+        // Keep existing one-app Stream Deck profiles working independently of the batch button.
+        var selection = bringBack ? _bringAppsBack : _moveApps;
+        if (!_movingApp && !_editMode)
+        {
+            if (action is "next" or "status")
+                selection.Refresh(selection.App?.Executable, cycle: action == "next");
+            else if (selection.App is not null && action == "move:" + selection.Token)
+                moved = await MoveSelectedAppAsync(selection);
+        }
         return new(selection.App?.Name, selection.App is null ? null : selection.Token,
             selection.Snapshot.Destination is not null, moved);
     }
@@ -235,7 +196,7 @@ public partial class PopupWindow
 
         selection.Refresh(next, cycle: false);
         other.Refresh(otherApp, cycle: false);
-        UpdateMoveAppsControls();
+        RefreshBatch();
         return success;
     }
 }

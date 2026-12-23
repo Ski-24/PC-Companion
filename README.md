@@ -1,4 +1,4 @@
-# PC Companion
+# PC Companion by Ski-24
 
 [![Latest release](https://img.shields.io/github/v/release/Ski-24/PC-Companion?display_name=tag&sort=semver&cacheSeconds=600)](https://github.com/Ski-24/PC-Companion/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Ski-24/PC-Companion/total?cacheSeconds=600)](https://github.com/Ski-24/PC-Companion/releases)
@@ -6,16 +6,20 @@
 [![Last commit](https://img.shields.io/github/last-commit/Ski-24/PC-Companion)](https://github.com/Ski-24/PC-Companion/commits/main)
 [![Repo size](https://img.shields.io/github/repo-size/Ski-24/PC-Companion)](https://github.com/Ski-24/PC-Companion)
 [![Top language](https://img.shields.io/github/languages/top/Ski-24/PC-Companion)](https://github.com/Ski-24/PC-Companion)
-[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](#license)
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
 
-A lightweight Windows system-tray companion app (WPF, .NET 8). Left-click the tray icon
-to open a popup that anchors above the taskbar, with five feature cards plus two one-tap
-"scene" buttons — and an optional Stream Deck plugin to drive it all from your deck.
+PC Companion is a Windows 10 and 11 system tray app for multi-monitor window management,
+HDR, brightness, audio switching, DualSense mouse controls and prayer reminders. Control it
+from the tray or an optional Elgato Stream Deck plugin.
+
+**[Download the latest release](https://github.com/Ski-24/PC-Companion/releases/latest)** ·
+[Installation](#download--install) · [Build from source](#build-from-source-developers)
+
+To recommend this app, right-click the tray icon and choose **Copy GitHub link**.
+On GitHub, search for `user:Ski-24 PC-Companion`.
 
 <p align="center">
-  <img src="docs/screenshots/popup.png" alt="PC Companion popup" height="480">
-  &nbsp;
-  <img src="docs/screenshots/popup-prayer.png" alt="PC Companion popup with the Prayer card enabled" height="480">
+  <img src="docs/screenshots/move-all-apps.png" alt="PC Companion by Ski-24 showing the Move All Apps button, display picker and audio controls with sample values" width="360">
 </p>
 
 ## Features
@@ -61,19 +65,24 @@ Every card has an in-app **( ? ) Help** button; the descriptions below mirror it
     Raising a display's brightness or enabling HDR clears its dim. Some exclusive fullscreen
     or hardware-overlay video surfaces can bypass the per-display effect.
 
-- **Move Apps** — sends the app shown on the card to the second monitor in Extend mode.
-  Click **Next** to cycle through apps with windows outside that monitor. Click **Move** or
-  double-click **Next** to move the displayed app's windows together. Tabs travel with their
-  browser windows. Use **Next** to skip your game, and the card will advance after a successful move.
-  The lower row browses apps on the second monitor. Click **Bring Back** to return the
-  displayed app's windows from there to your primary monitor. After a move, the app is
-  selected in the opposite row so it's easy to reverse the move.
+- **Move All Apps** moves eligible windows from your primary monitor to the first
+  extended secondary display. Minimized windows open on arrival. The same button becomes
+  **Bring Back** and returns those windows to their original positions where possible.
+  Other windows already on the second display stay there. The list resets when you exit
+  PC Companion. The active app, modal dialogs, borderless fullscreen windows and
+  detected games stay put. Detection uses window properties, engine names and common
+  game installation folders. Some windowed games can be missed. Focus your game before
+  opening the tray to help protect it. When all pending returns are protected, focus
+  a different app and reopen the tray.
 
 - **Prayer Times** — next prayer name + live countdown. It counts down to the **adhan**
   (call to prayer) first; once the adhan passes it counts down to that prayer's **iqama**.
   For **Qatar**, official times are fetched **online** from the Ministry of Awqaf when
   available (toggleable in Settings), otherwise they're **calculated offline**; iqama =
   adhan + your per-prayer **offsets**. Per-country calculation presets are included.
+  Iqama Sound is opt-in. Hiding or removing this card immediately mutes reminders and
+  previews. Adding it back restores your sound preference. The Stream Deck countdown
+  continues when the card is hidden.
 
 - **Couch / Morning modes** — two configurable one-tap "scenes" that batch several actions
   and restore them on toggle-off (e.g. **Couch**: Gopher on, HDR off, dim brightness, switch
@@ -95,7 +104,7 @@ and the Couch/Morning scenes:
 
 > **Most users want this section.** No SDK, no runtime, no admin rights.
 
-1. Download the latest **`PCCompanion-Setup-1.0.0.exe`** from the
+1. Download the `PCCompanion-Setup-<version>.exe` installer from the
    [**Releases**](https://github.com/Ski-24/PC-Companion/releases/latest) page.
 2. Run it. During setup you can tick:
    - **Create a desktop shortcut** (off by default)
@@ -109,8 +118,14 @@ to `%LocalAppData%\PC Companion` (no UAC prompt) and registers a normal entry un
 **Settings → Apps** / **Control Panel → Programs**, so you can update or remove it like any
 other app.
 
-> ⚠️ **SmartScreen:** the installer is not code-signed, so Windows may show a blue
-> *"Windows protected your PC"* prompt the first time. Click **More info → Run anyway**.
+**Windows installation warnings** can appear for unsigned or unfamiliar downloads.
+Check the release source and publisher before installing. See [Windows signing](docs/Publishing.md)
+for the signing process and its limits.
+
+**Updates** open from the green banner in the tray popup. Review the notes and choose
+**Update now**, press Escape, or click outside to dismiss them. The updater checks
+the matching release filename, download address, size and SHA-256 digest from GitHub
+before it runs the installer.
 
 **Uninstall:** Settings → Apps → *PC Companion* → Uninstall. It preserves your settings by
 default (it asks before removing your config or any Stream Deck files it installed).
@@ -125,16 +140,17 @@ work (HDR, audio, Gopher360, modes…). Keys show live status read from the app.
   <img src="docs/screenshots/streamdeck.png" alt="PC Companion actions on a Stream Deck" width="430">
 </p>
 
-- **Keypad actions:** Show Popup, Move Apps, Bring Apps Back, Toggle Gopher360 (Controller to Mouse card), Switch Audio, Prayer, Toggle HDR,
+- **Keypad actions:** Show Popup, Move All Apps, Move Apps, Bring Apps Back, Toggle Gopher360 (Controller to Mouse card), Switch Audio, Prayer, Toggle HDR,
   Toggle Auto HDR, Toggle Couch Mode, Toggle Morning Mode
 - **Stream Deck + dials:** Display Brightness, SDR Balance, Dim (software dim below the
   hardware floor; rotate to set 0–100%, push to open the popup)
 
-Add **Move Apps** under **PC Companion** in Stream Deck. Leave the key's title blank so it
-can show the selected app.
-Press once to browse, or press twice within half a second to move the displayed app's windows
-to the second monitor. **Bring Apps Back** uses the same gestures for the trip back to the
-primary monitor. Both keys share their selections with the panel and work with it closed.
+Add **Move All Apps** for one-press moves and returns. Leave the key title blank so it
+can show the next action. The key shares the same return list with the tray button.
+
+Existing **Move Apps** and **Bring Apps Back** keys still select a single app. Press
+once to browse and twice within half a second to move that app's windows. These are
+manual overrides, so check the selected app before moving it.
 
 **Install it** via the installer checkbox above (recommended). The installer copies the
 plugin to `%AppData%\Elgato\StreamDeck\Plugins\com.abdulla.pccompanion.sdPlugin`, detects
@@ -164,10 +180,14 @@ dotnet build App\PCCompanion\PCCompanion.csproj -c Debug
 
 Or open `App\PCCompanion\PCCompanion.csproj` in Visual Studio 2022 (17.8+) and press F5.
 
-**Run audio-cycle regression tests** (simulated endpoints; does not change Windows audio):
+**Run the regression tests** on Windows. They use simulated windows and audio,
+isolated settings and an invisible WPF host.
 
 ```powershell
-dotnet run --project Tests\AudioCycleTests\AudioCycleTests.csproj -c Release
+foreach ($test in Get-ChildItem Tests -Directory) {
+    dotnet run --project $test.FullName -c Release
+    if ($LASTEXITCODE -ne 0) { throw "Test failed: $($test.Name)" }
+}
 ```
 
 **Publish a standalone build** (what the installer packages — produces the self-contained,
@@ -178,28 +198,24 @@ dotnet publish App\PCCompanion\PCCompanion.csproj -r win-x64 -c Release `
     --self-contained -p:PublishSingleFile=true -o publish
 ```
 
-**Build the installer** (after publishing to `publish\`):
+**Build the Stream Deck plugin** before compiling the installer. The plugin is optional
+at install time. Its compiled files are required at build time.
 
 ```powershell
-& "${env:LOCALAPPDATA}\Programs\Inno Setup 6\ISCC.exe" Installer\PCCompanion.iss
-# or wherever ISCC.exe lives; output lands in Installer\Output\
+Push-Location StreamDeckPlugin
+npm ci
+npm run build
+Pop-Location
 ```
 
-**Build the Stream Deck plugin:**
+**Build a local test installer** after publishing the app and building the plugin.
 
 ```powershell
-cd StreamDeckPlugin
-npm install
-npm run build      # compiles src\*.ts -> com.abdulla.pccompanion.sdPlugin\bin\plugin.js
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" Installer\PCCompanion.iss
 ```
 
-> **Build notes (real ones for this project):**
-> - It targets `net8.0-windows`; if the build complains about the target framework,
->   install the **.NET 8 SDK** (the link above), not just the runtime.
-> - The legacy WinForms version under `App\PCControlApp.winforms-backup\` is **not** part
->   of the maintained app — don't build it.
-> - `install-to-programfiles.ps1` is the old machine-wide dev installer, superseded by the
->   Inno Setup installer above.
+This produces an unsigned build under `Installer\Output`. For a signed build, follow
+[the publishing instructions](docs/Publishing.md).
 
 ## Configuration & logs
 
@@ -213,7 +229,7 @@ preserved across updates/reinstalls: `Config\settings.json`, state files, daily
 | Path | Purpose |
 |------|---------|
 | `App/PCCompanion/` | The WPF app (C# namespace `PCCompanion`) |
-| &nbsp;&nbsp;`PopupWindow.xaml(.cs)` | Tray popup, the four cards, and the mode buttons |
+| &nbsp;&nbsp;`PopupWindow.xaml(.cs)` | Tray popup, the five cards, and the mode buttons |
 | &nbsp;&nbsp;`*Service.cs` / `*Manager.cs` | Feature logic (brightness, HDR, SDR, audio, gopher) |
 | &nbsp;&nbsp;`Prayer*.cs` | Prayer-time calculation, presets, countdown |
 | &nbsp;&nbsp;`AppPaths.cs` | Runtime data location |
@@ -226,9 +242,7 @@ preserved across updates/reinstalls: `Config\settings.json`, state files, daily
 ## Tech notes
 
 - **Stack:** .NET 8, WPF with `UseWindowsForms=true` (the tray icon uses `NotifyIcon`);
-  the Stream Deck plugin is TypeScript on the Elgato SDK v2 (Node 20).
-- The source currently contains some temporary diagnostic logging (`DisplayDiag.cs`,
-  `DIAG-*` log lines) used to investigate an intermittent display-dimming issue.
+  the Stream Deck plugin is TypeScript on the Elgato SDK v3 with legacy settings support (Node 20).
 
 ## Credits & license
 
@@ -244,7 +258,4 @@ WARRANTY**; without even the implied warranty of MERCHANTABILITY or FITNESS FOR 
 PURPOSE. See the GNU General Public License for more details
 (<http://www.gnu.org/licenses/>).
 
-> Because Gopher360 (GPLv3) is redistributed inside this project, the combined work is
-> effectively distributed under the **GPLv3** as well. Add a `LICENSE` file containing the
-> full GPLv3 text to make this explicit.
-</content>
+The installer includes the [GNU GPL v3 license text](LICENSE) as `LICENSE.txt`.
