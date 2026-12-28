@@ -80,6 +80,7 @@ public partial class PopupWindow : Window
     private TextBlock _dropText1 = null!, _dropText2 = null!, _dropText3 = null!;
     private int _sel1 = -1, _sel2 = -1, _sel3 = -1;
     private List<(string Id, string Name)> _devices = new();
+    private int _activeDeviceCount;
     private readonly Dictionary<string, (Ellipse Outer, Ellipse Inner)> _swatchEllipses = new();
     private TextBlock _prayerCountryText = null!;
     private TextBlock _prayerCityText    = null!;
@@ -625,11 +626,8 @@ public partial class PopupWindow : Window
         e.Handled = true;
         if (_editMode || _monitors.Count < 2) return;
         var choices = _monitors;
-        var screenPx = DisplayPicker.PointToScreen(new Point(0, DisplayPicker.ActualHeight + 2));
-        var screenPt = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformFromDevice
-            .Transform(screenPx) ?? screenPx;
         var dialog = new DropdownWindow(choices.Select(m => m.Label).ToArray(),
-            choices.FindIndex(m => m.Id == _display?.Id), screenPt, (int)DisplayPicker.ActualWidth)
+            choices.FindIndex(m => m.Id == _display?.Id), DisplayPicker)
             { Owner = this };
         _actionInProgress = true;
         dialog.Selected += index =>
@@ -852,8 +850,6 @@ public partial class PopupWindow : Window
         // friendly name. Endpoint IDs can change (reconnect / driver update), and Couch
         // Mode or an external switch may set a device whose saved ID is stale ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â the plain
         // ID compare would then mislabel the indicator.
-        // Only Device 2 needs explicit detection now: Device 1 and "neither configured
-        // device" both render as Device 1 (see below), so isDev1 isn't needed.
         // The Audio card cycles through whichever device slots are configured (2 or 3).
         // Slots are matched to the live default by ID first, then normalized friendly name.
         var audioSlots = AudioManager.ConfiguredSlots(cfg);
@@ -864,7 +860,7 @@ public partial class PopupWindow : Window
         if (audioSlots.Count < 2)
         {
             AudioStatus.Text       = "Set up in Settings";
-            AudioStatus.Foreground = (Brush)res["DimBrush"];
+            AudioStatus.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
             AudioBtn.Text          = "Setup";
             AudioCard.Opacity      = 0.55;
             AudioCard.ToolTip      = "Set up at least two audio devices in Settings first.";
@@ -873,8 +869,7 @@ public partial class PopupWindow : Window
         {
             AudioCard.Opacity      = 1.0;
             AudioCard.ToolTip      = null;
-            // Current slot, treating "none of the configured devices" (e.g. a scene's audio
-            // target) as the first slot — matching SwitchToNext so the button stays truthful.
+            // When the current output is outside the cycle, switching starts at its second slot.
             int curSlot = AudioManager.CurrentSlot(cfg, cur, curDev.Name);
             int curIdx  = curSlot > 0 ? audioSlots.IndexOf(curSlot) : 0;
             if (curIdx < 0) curIdx = 0;
@@ -882,8 +877,14 @@ public partial class PopupWindow : Window
             int nextSlot  = audioSlots[(curIdx + 1) % audioSlots.Count];
 
             // Per-slot accent so the up-to-three devices stay visually distinct.
-            AudioStatus.Text       = Short(AudioManager.SlotLabel(cfg, shownSlot));
-            AudioStatus.Foreground = (Brush)res[shownSlot == 2 ? "BlueBrush" : shownSlot == 3 ? "AmberBrush" : "PurpBrush"];
+            AudioStatus.Text       = Short(curSlot == 0 ? curDev.Name : AudioManager.SlotLabel(cfg, shownSlot));
+            AudioStatus.SetResourceReference(TextBlock.ForegroundProperty, curSlot switch
+            {
+                1 => "PurpBrush",
+                2 => "BlueBrush",
+                3 => "AmberBrush",
+                _ => "TextBrush",
+            });
             AudioBtn.Text          = Short(AudioManager.SlotLabel(cfg, nextSlot));
         }
 
@@ -1030,23 +1031,18 @@ public partial class PopupWindow : Window
 
         UpdateCouchButton();
         UpdateMorningButton();
-        WriteStatusJson(gopherOn, hdrOn, autoHdr, AudioStatus.Text, brt);
+        WriteStatusJson(gopherOn, hdrOn, autoHdr, brt);
     }
 
-    private void WriteStatusJson(bool gopherOn, bool hdrOn, AutoHdrService.State autoHdr, string audioLabel, int brightness)
+    private void WriteStatusJson(bool gopherOn, bool hdrOn, AutoHdrService.State autoHdr, int brightness)
     {
         try
         {
             Directory.CreateDirectory(AppPaths.Config);
             var cfg = AppSettings.Current;
             var curDev = AudioManager.GetCurrentDefault();
-            // Which configured slot (1/2/3) is the live default, falling back to the card's
-            // displayed label and finally to slot 1 (matching what the Audio card shows).
+            // The current Windows output may be outside the configured cycle.
             int curSlot = AudioManager.CurrentSlot(cfg, curDev.Id, curDev.Name);
-            if (curSlot == 0 && AudioManager.LabelsReferToSameOutput(audioLabel, cfg.Device2Label)) curSlot = 2;
-            if (curSlot == 0 && !string.IsNullOrEmpty(cfg.Device3Id) &&
-                AudioManager.LabelsReferToSameOutput(audioLabel, cfg.Device3Label)) curSlot = 3;
-            if (curSlot == 0) curSlot = 1;
 
             var status = new
             {
@@ -1056,7 +1052,7 @@ public partial class PopupWindow : Window
                 autoHdr = autoHdr == AutoHdrService.State.Unknown ? (bool?)null : autoHdr == AutoHdrService.State.On,
                 couchMode = cfg.Couch.Active,
                 morningMode = cfg.Morning.Active,
-                audio = AudioManager.SlotLabel(cfg, curSlot),
+                audio = curSlot == 0 ? curDev.Name : AudioManager.SlotLabel(cfg, curSlot),
                 audioDeviceIndex = curSlot,
                 device1 = cfg.Device1Label,
                 device2 = cfg.Device2Label,
@@ -1569,8 +1565,7 @@ public partial class PopupWindow : Window
             devices, couch.TargetAudioId, couch.TargetAudioLabel);
         int selIdx = found < 0 ? 0 : found + 1;
 
-        var screenPt = anchor.PointToScreen(new Point(0, anchor.ActualHeight + 2));
-        var drop = new DropdownWindow(names, selIdx, screenPt, (int)anchor.ActualWidth) { Owner = this };
+        var drop = new DropdownWindow(names, selIdx, anchor) { Owner = this };
 
         _actionInProgress = true;
         drop.Selected += idx =>
@@ -1633,8 +1628,7 @@ public partial class PopupWindow : Window
             devices, morning.TargetAudioId, morning.TargetAudioLabel);
         int selIdx = found < 0 ? 0 : found + 1;
 
-        var screenPt = anchor.PointToScreen(new Point(0, anchor.ActualHeight + 2));
-        var drop = new DropdownWindow(names, selIdx, screenPt, (int)anchor.ActualWidth) { Owner = this };
+        var drop = new DropdownWindow(names, selIdx, anchor) { Owner = this };
 
         _actionInProgress = true;
         drop.Selected += idx =>
@@ -2005,8 +1999,6 @@ public partial class PopupWindow : Window
     private void CollapseOrExpandSettings()
     {
         HideHelp();
-        // When collapsing, save first ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â stay open if validation fails
-        if (_settingsExpanded && !TrySaveSettings()) return;
 
         _settingsExpanded = !_settingsExpanded;
         SettingsToggleBtn.Text = _settingsExpanded ? "Close" : "Settings";
@@ -2621,8 +2613,7 @@ public partial class PopupWindow : Window
         int found   = PrayerCountryPresets.Countries.ToList().IndexOf(current);
         int selIdx  = found < 0 ? 0 : found + 1;
 
-        var screenPt = anchor.PointToScreen(new Point(0, anchor.ActualHeight + 2));
-        var drop = new DropdownWindow(names, selIdx, screenPt, (int)anchor.ActualWidth)
+        var drop = new DropdownWindow(names, selIdx, anchor)
         {
             Owner = this,
         };
@@ -2649,8 +2640,7 @@ public partial class PopupWindow : Window
         int found  = presets.ToList().FindIndex(p => p.City == AppSettings.Current.Prayer.City);
         int selIdx = found < 0 ? 0 : found + 1;
 
-        var screenPt = anchor.PointToScreen(new Point(0, anchor.ActualHeight + 2));
-        var drop = new DropdownWindow(labels, selIdx, screenPt, (int)anchor.ActualWidth)
+        var drop = new DropdownWindow(labels, selIdx, anchor)
         {
             Owner = this,
         };
@@ -2670,8 +2660,7 @@ public partial class PopupWindow : Window
         var names  = PrayerCalcMethods.All.Select(m => m.Name).ToList();
         int selIdx = PrayerCalcMethods.IndexOf(AppSettings.Current.Prayer.CalcMethod);
 
-        var screenPt = anchor.PointToScreen(new Point(0, anchor.ActualHeight + 2));
-        var drop = new DropdownWindow(names, selIdx, screenPt, (int)anchor.ActualWidth)
+        var drop = new DropdownWindow(names, selIdx, anchor)
         {
             Owner = this,
         };
@@ -2827,7 +2816,9 @@ public partial class PopupWindow : Window
 
     private void PopulateDropButtons()
     {
+        if (_dropText1 is null) return;
         _devices = AudioManager.GetRenderDevices();
+        _activeDeviceCount = _devices.Count;
         var s = AppSettings.Current;
 
         // Resolve stale IDs and compatible driver renames before preserving an absent row.
@@ -2839,9 +2830,16 @@ public partial class PopupWindow : Window
         // No auto-select: an unset slot stays on "Select" so the Audio card shows its
         // "Set up in Settings" state until the user actually picks two devices.
         // Audio section may be collapsed (controls not built) — guard the refs.
-        if (_dropText1 is not null) _dropText1.Text = _sel1 >= 0 ? _devices[_sel1].Name : "Select...";
-        if (_dropText2 is not null) _dropText2.Text = _sel2 >= 0 ? _devices[_sel2].Name : "Select...";
-        if (_dropText3 is not null) _dropText3.Text = _sel3 >= 0 ? _devices[_sel3].Name : "Select...";
+        _dropText1.Text = AudioChoiceLabel(_sel1);
+        _dropText2.Text = AudioChoiceLabel(_sel2);
+        _dropText3.Text = AudioChoiceLabel(_sel3);
+    }
+
+    private string AudioChoiceLabel(int index)
+    {
+        if (index < 0) return "Select...";
+        var name = _devices[index].Name;
+        return index < _activeDeviceCount ? name : $"Unavailable · {name}";
     }
 
     private int FindOrPreserveDevice(string id, string label)
@@ -2858,27 +2856,28 @@ public partial class PopupWindow : Window
 
     private void ShowDropdown(int deviceNum, Border anchor)
     {
-        if (_devices.Count == 0) return;
+        PopulateDropButtons();
 
         // deviceNum 8 = the optional 3rd audio slot (1/2 are the first two).
         int currentSel = deviceNum == 1 ? _sel1 : deviceNum == 2 ? _sel2 : _sel3;
         // Index 0 is a "Select" (none) entry so the user can leave a slot unconfigured or
         // reset it back; real devices follow at +1.
         var names      = new List<string> { "Select" };
-        names.AddRange(_devices.Select(d => d.Name));
+        names.AddRange(_devices.Select((_, index) => AudioChoiceLabel(index)));
+        if (_devices.Count == 0)
+            names[0] = "No active playback devices";
         int displaySel = currentSel < 0 ? 0 : currentSel + 1;
-        var screenPt   = anchor.PointToScreen(new Point(0, anchor.ActualHeight + 2));
-
-        var drop = new DropdownWindow(names, displaySel, screenPt, (int)anchor.ActualWidth)
+        var drop = new DropdownWindow(names, displaySel, anchor)
         {
             Owner = this,
         };
 
         _actionInProgress = true;
+        var choices = _devices;
         drop.Selected += idx =>
         {
             int real = idx <= 0 ? -1 : idx - 1;   // 0 = "Select" (none)
-            SaveAudioSelection(deviceNum, real);
+            SaveAudioSelection(deviceNum, real, choices);
         };
         drop.Closed += (_, _) => _actionInProgress = false;
         drop.Show();
@@ -2887,68 +2886,17 @@ public partial class PopupWindow : Window
     // Audio choices are persisted as soon as the user selects them. Settings sections are
     // rebuilt when an accordion header or another setting is changed; keeping choices only
     // in _sel1/_sel2/_sel3 meant that rebuild could reload the old blank values from disk.
-    private void SaveAudioSelection(int deviceNum, int selectedIndex)
+    private void SaveAudioSelection(int deviceNum, int selectedIndex, List<(string Id, string Name)> choices)
     {
-        int next1 = _sel1, next2 = _sel2, next3 = _sel3;
-        if      (deviceNum == 1) next1 = selectedIndex;
-        else if (deviceNum == 2) next2 = selectedIndex;
-        else                     next3 = selectedIndex; // optional slot uses deviceNum 8
-
-        if ((next1 >= 0 && next2 >= 0 && next1 == next2) ||
-            (next1 >= 0 && next3 >= 0 && next1 == next3) ||
-            (next2 >= 0 && next3 >= 0 && next2 == next3))
-        {
-            MessageBox.Show("Each audio device must be different.", "PC Companion",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-
-        _sel1 = next1; _sel2 = next2; _sel3 = next3;
-        if (_dropText1 is not null) _dropText1.Text = _sel1 >= 0 ? _devices[_sel1].Name : "Select...";
-        if (_dropText2 is not null) _dropText2.Text = _sel2 >= 0 ? _devices[_sel2].Name : "Select...";
-        if (_dropText3 is not null) _dropText3.Text = _sel3 >= 0 ? _devices[_sel3].Name : "Select...";
-
-        var cur = AppSettings.Current;
-        cur.Device1Id    = _sel1 >= 0 ? _devices[_sel1].Id   : "";
-        cur.Device1Label = _sel1 >= 0 ? _devices[_sel1].Name : "";
-        cur.Device2Id    = _sel2 >= 0 ? _devices[_sel2].Id   : "";
-        cur.Device2Label = _sel2 >= 0 ? _devices[_sel2].Name : "";
-        cur.Device3Id    = _sel3 >= 0 ? _devices[_sel3].Id   : "";
-        cur.Device3Label = _sel3 >= 0 ? _devices[_sel3].Name : "";
-        cur.Save();
+        int slot = deviceNum == 8 ? 3 : deviceNum;
+        var choice = selectedIndex < 0 ? ("", "") : choices[selectedIndex];
+        AudioManager.AssignDevice(AppSettings.Current, slot, choice, choices);
+        PopulateDropButtons();
         RefreshState();
     }
 
     // ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ Save settings ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬
 
-    // Returns false (and shows error) if validation fails, so the panel stays open.
-    private bool TrySaveSettings()
-    {
-        // (unset slots are saved as cleared below — no early return) // nothing selected yet ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â just close
-        // Two REAL devices that are identical is invalid; everything else — including one or
-        // both left on "Select" — is allowed and saved so the Audio card shows its setup state.
-        // No two REAL selected slots may be the same device. Any slot left on "Select" is fine.
-        if ((_sel1 >= 0 && _sel2 >= 0 && _sel1 == _sel2) ||
-            (_sel1 >= 0 && _sel3 >= 0 && _sel1 == _sel3) ||
-            (_sel2 >= 0 && _sel3 >= 0 && _sel2 == _sel3))
-        {
-            MessageBox.Show("Each audio device must be different.", "PC Companion",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
-            return false;
-        }
-
-        var cur = AppSettings.Current;
-        cur.Device1Id    = _sel1 >= 0 ? _devices[_sel1].Id   : "";
-        cur.Device1Label = _sel1 >= 0 ? _devices[_sel1].Name : "";
-        cur.Device2Id    = _sel2 >= 0 ? _devices[_sel2].Id   : "";
-        cur.Device2Label = _sel2 >= 0 ? _devices[_sel2].Name : "";
-        cur.Device3Id    = _sel3 >= 0 ? _devices[_sel3].Id   : "";
-        cur.Device3Label = _sel3 >= 0 ? _devices[_sel3].Name : "";
-        cur.Save();
-        AppSettings.Invalidate();
-        RefreshState();
-        return true;
-    }
 
     // ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ Theme switching ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬
 
@@ -2986,13 +2934,6 @@ public partial class PopupWindow : Window
         GopherStatus.Foreground = gopherOn ? (Brush)res["GoodBrush"] : (Brush)res["BadBrush"];
         GopherStatus.Effect     = NewShadow();
 
-        var cfg = AppSettings.Current;
-        bool audioConfigured = !string.IsNullOrEmpty(cfg.Device1Id) && !string.IsNullOrEmpty(cfg.Device2Id);
-        AudioStatus.Foreground = !audioConfigured
-            ? (Brush)res["DimBrush"]
-            : AudioStatus.Text == Short(cfg.Device1Label)
-                ? (Brush)res["PurpBrush"]
-                : (Brush)res["BlueBrush"];
         AudioStatus.Effect = NewShadow();
 
         HdrStatus.Foreground = HdrStatus.Text switch
@@ -3078,6 +3019,7 @@ public partial class PopupWindow : Window
     private const string HelpAudio =
         "Cycles the Windows default playback device through your configured outputs (two, or " +
         "three if you set the optional Device 3 in Settings). " +
+        "Selecting an output already in another slot swaps the two assignments. " +
         "If switching stops working, the device name may have changed after a driver update, " +
         "reconnect, or Windows audio device rename. Re-select the devices in settings.";
 

@@ -23,15 +23,14 @@ public partial class DropdownWindow : Window
     // (which can fire during Selected.Invoke due to WPF message processing) becomes a no-op.
     private bool _isClosing;
 
-    public DropdownWindow(IList<string> items, int selectedIndex, Point screenPt, int width)
+    public DropdownWindow(IList<string> items, int selectedIndex, FrameworkElement anchor)
     {
         InitializeComponent();
 
         int visible  = Math.Min(items.Count, MaxVisibleRows);
-        Width  = width;
+        Width  = anchor.ActualWidth;
         Height = visible * RowH;
-        Left   = screenPt.X;
-        Top    = screenPt.Y;
+        PositionAt(anchor);
 
         Scroll.MaxHeight = visible * RowH;
 
@@ -44,7 +43,8 @@ public partial class DropdownWindow : Window
             {
                 Text              = items[i],
                 FontFamily        = new FontFamily("Segoe UI"),
-                FontSize          = 9,
+                FontSize          = 12,
+                ToolTip           = items[i],
                 Foreground        = current ? C_SEL : C_TEXT,
                 Background        = C_BG,
                 Padding           = new Thickness(12, 0, 0, 0),
@@ -67,6 +67,27 @@ public partial class DropdownWindow : Window
 
             ItemsStack.Children.Add(row);
         }
+    }
+
+    private void PositionAt(FrameworkElement anchor)
+    {
+        // PointToScreen and Screen.WorkingArea use pixels. WPF window coordinates use DIPs.
+        var origin = anchor.PointToScreen(new Point(0, 0));
+        var screen = System.Windows.Forms.Screen.FromPoint(
+            new System.Drawing.Point((int)origin.X, (int)origin.Y));
+        var area = screen.WorkingArea;
+        var toDip = PresentationSource.FromVisual(anchor)!.CompositionTarget!.TransformFromDevice;
+        var work = new Rect(toDip.Transform(new Point(area.Left, area.Top)),
+            toDip.Transform(new Point(area.Right, area.Bottom)));
+        var top = toDip.Transform(origin);
+        var bottom = toDip.Transform(anchor.PointToScreen(new Point(0, anchor.ActualHeight)));
+        Width = Math.Min(Width, work.Width);
+        Height = Math.Min(Height, work.Height);
+        Left = Math.Clamp(top.X, work.Left, work.Right - Width);
+        double below = bottom.Y + 2;
+        double above = top.Y - Height - 2;
+        Top = below + Height > work.Bottom && above >= work.Top
+            ? above : Math.Clamp(below, work.Top, work.Bottom - Height);
     }
 
     private void OnDeactivated(object sender, EventArgs e)

@@ -40,7 +40,9 @@ Every card has an in-app **( ? ) Help** button; the descriptions below mirror it
 
 - **Audio** — cycles the Windows default playback device through your configured outputs.
   Set **two** devices for a simple toggle, or add an optional **third** in **Settings** to
-  rotate through all three. Disconnected or failed outputs are skipped automatically;
+  rotate through all three. Selecting an output already in another slot swaps the two slots.
+  Open a dropdown to refresh the list of available devices. Disconnected or failed outputs
+  are skipped automatically.
   if no alternative is available, the current output is kept. Devices rejoin the cycle
   when they become available again, without needing to change your configured slots.
   Compatible main-output driver renames are also healed automatically (for example,

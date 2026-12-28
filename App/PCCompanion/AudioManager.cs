@@ -33,9 +33,7 @@ static class AudioManager
 
         // Which configured slot is currently active (by ID, then normalized name)?
         int curSlot = CurrentSlot(s, currentId, devices.FirstOrDefault(d => d.Id == currentId).Name ?? "");
-        // Current default is none of the configured devices (e.g. a scene's audio target like
-        // "A50 X Voice"): treat it as the first slot so the next switch lands on the 2nd —
-        // matching what the Audio card displays (it presents the unknown case the same way).
+        // When the default is outside the cycle, start with the second configured output.
         bool attemptedSwitch = false;
         var result = AudioCycle.TrySwitchNext(slots, curSlot, currentId,
             n =>
@@ -177,6 +175,28 @@ static class AudioManager
 
     public static bool LabelsReferToSameOutput(string first, string second) =>
         AudioCycle.RankCompatibleName(first, second) >= 0;
+
+    public static void AssignDevice(AppSettings settings, int slot, (string Id, string Name) choice,
+        IReadOnlyList<(string Id, string Name)> devices)
+    {
+        // Move the previous assignment to the other slot, including an empty slot.
+        if (choice.Id.Length > 0)
+        {
+            foreach (int other in ConfiguredSlots(settings))
+            {
+                if (other == slot) continue;
+                int match = FindConfiguredDeviceIndex(devices, SlotId(settings, other), SlotLabel(settings, other));
+                if (match < 0 || devices[match].Id != choice.Id) continue;
+                var previousId = SlotId(settings, slot);
+                SetSlotId(settings, other, previousId);
+                SetSlotLabel(settings, other, string.IsNullOrEmpty(previousId) ? "" : SlotLabel(settings, slot));
+                break;
+            }
+        }
+        SetSlotId(settings, slot, choice.Id);
+        SetSlotLabel(settings, slot, choice.Name);
+        settings.Save();
+    }
 
     public static List<(string Id, string Name)> GetRenderDevices()
     {
