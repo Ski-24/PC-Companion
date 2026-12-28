@@ -246,16 +246,16 @@ public partial class PopupWindow : Window
     public void HidePopup() => Hide();
 
     // ── Update banner ──────────────────────────────────────────────────────────────────
-    // Set by TrayManager's automatic startup check when a newer release exists. The banner
+    // Set by TrayManager's automatic checks when a newer release exists. The banner
     // persists once shown (no extra clicking / no "check" button needed) and stays visible
     // across popup open/close until the user installs or dismisses it.
     private UpdateService.UpdateInfo? _pendingUpdate;
-    private bool _updateDismissed;
 
     internal void ShowUpdateAvailable(UpdateService.UpdateInfo info)
     {
+        // Keep the displayed notes and the install target paired when a new release arrives.
+        UpdateNotesPopup.IsOpen = false;
         _pendingUpdate = info;
-        if (_updateDismissed) return;                 // user closed it this session — stay quiet
         UpdateBannerText.Text = $"Update {info.Tag} available · What's new";
         UpdateBanner.Visibility = Visibility.Visible;
     }
@@ -325,7 +325,6 @@ public partial class PopupWindow : Window
     private void OnUpdateBannerDismiss(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;                              // don't trigger the banner's click
-        _updateDismissed = true;
         UpdateNotesPopup.IsOpen  = false;
         UpdateBanner.Visibility = Visibility.Collapsed;
     }

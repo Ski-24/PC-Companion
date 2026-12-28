@@ -124,7 +124,8 @@ other app.
 Check the release source and publisher before installing. See [Windows signing](docs/Publishing.md)
 for the signing process and its limits.
 
-**Updates** open from the green banner in the tray popup. Review the notes and choose
+**Updates** are checked at startup and every three minutes while PC Companion runs.
+Open the green banner in the tray popup to review the notes and choose
 **Update now**, press Escape, or click outside to dismiss them. The updater checks
 the matching release filename, download address, size and SHA-256 digest from GitHub
 before it runs the installer.

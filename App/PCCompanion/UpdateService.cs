@@ -34,6 +34,7 @@ static class UpdateService
     // GitHub requires a User-Agent. One shared client, configured once.
     private static readonly HttpClient Http = CreateClient();
     private static int _installing;
+    internal static bool IsInstalling => Volatile.Read(ref _installing) != 0;
 
     private static HttpClient CreateClient()
     {
