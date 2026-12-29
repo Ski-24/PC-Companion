@@ -23,8 +23,8 @@ Inspected [8be9d105f163b1264ac11e28de84f81d81c0f786](https://github.com/AceDimi2
 | Orbit/VolumeCommandQueue.swift | Foundation. Scalar-only, no endpoint binding. The upstream test passed. An extra probe enqueued 20 on A, queued 24 during the send, then changed the live target to B before flush. It delivered A20 then B24. Cancel is caller-driven. Use our own ticket-bound worker. |
 | Tests/VolumeCommandQueueTests.swift | Foundation. Cover burst replacement, bounds, cancellation and serialization in XCTest, adding reversals and state conflicts. |
 | Shared/OrbitWatchHTTPClient.swift | Foundation, CryptoKit, Security. Retain the ideas of immutable targets, pin checks and redirect rejection. Independent enrollment and request types. |
-| Shared/OrbitCursorPipeline.swift | Foundation. Motion coalescing and control ordering are candidates for later evaluation. No cursor code in milestone 1. |
-| Tests/OrbitCursorPipelineTests.swift | Foundation. Delayed completion informed the late-reply scenario. Reserve motion totals, ordered clicks and release-on-overflow tests for milestone 3. |
+| Shared/OrbitCursorPipeline.swift | Foundation. Reviewed additive motion and ordered control events. Our queue sums adjacent deltas, splits bounded requests and uses single-use HTTPS receipts and host-side drag expiry. |
+| Tests/OrbitCursorPipelineTests.swift | Foundation. Re-created the motion-total, ordering, interruption and bounded queue cases in Swift. Added host-side duplicate, timeout, revocation and disposal tests. |
 
 ## Reproduce on this Mac
 
@@ -131,3 +131,40 @@ Re-ran the Mac tests above with temporary .NET 8.0.428. Debug cross-build and lo
 On the original USB build the user reported that Enable remote was disabled while the home network was Public. The user subsequently confirmed that the physical Watch connected to the PC and that the Crown volume and mute state matched Windows Sound. The user did not supply numeric before and after values. The Mac follow-up at `b8a3b92` distinguishes a Public profile, a missing usable IPv4 address and a Windows query failure. It still requires a single matching Private profile. The USB was disconnected during this build. Keep the working build for the hardware checks.
 
 Re-ran `dotnet run --project Tests/WatchRemoteTests -c Release` (55 before changes, 65 after, including ten simulated adapter/profile checks) and `Watch/test-https.sh` (10 passed). The Debug build above and the same standalone Release command with `-o publish/Watch-M1-b8a3b92/Windows-x64` succeeded. Windows profile enumeration and the new messages require a real Windows test. If needed, transfer the entire new Windows-x64 folder to a fresh location, exit the previous tray and run the new EXE. Any scoped firewall rule must target the new executable.
+
+## Watch 1.1 controls and trackpad
+
+The owner verified physical volume, mute, output tracking and restart recovery before expanding the feature. The new build uses the same paired HTTPS session and listener. No new pipe commands or background activity. Existing pairings default to volume and mute. Per-Watch controls and optional shutdown permissions are stored with the DPAPI-protected identity. The private app binding for an action never goes on the wire.
+
+- See [shared JSON examples](watch-v1.json). Authenticated `GET /v1/controls`, `/v1/display` and `/v1/windows` issue a single-use six-second ticket and choices for the active page. Submit `POST /v1/control` with `ticket`, `id`, the offered `target` if present and an absolute integer `value` for sliders. Omit unused fields. The response is the refreshed panel. SDR uses tenths. The server checks the selected target, original choice, availability and authorization again. A conflict discards the gesture. Refresh state before another action. The client does not automatically retry actions.
+- `cycle` calls the same `DoSwitchAudio` and `AudioCycle` as the tray. The adapter uses current [Windows media sessions](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssessionmanager?view=winrt-26100) and [supported controls](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssessionplaybackcontrols?view=winrt-26100). The app retains .NET 8, with Windows SDK 19041 projection and a Windows 10 1809 platform floor. Display operations reuse the popup's selection, brightness and SDR queues, dim gating and HDR controls. Controller, scenes, prayer state and moves use the same tray services.
+- `GET /v1/pad` starts an exclusive pointer session. `POST /v1/pad` takes `ticket`, `action` and relative `x` and `y` bounded to ±2048. Actions are `move`, `scroll`, `click`, `right`, `down`, `up`, `keep` and `close`. Each receipt replaces the ticket. Close returns 204. The client combines adjacent deltas and preserves order across clicks. While visible only, a 350 ms heartbeat keeps the lease alive. The host releases a drag after 1.2 s inactivity, checked every 100 ms, on revocation or at shutdown. [SendInput](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput) may be blocked on elevated windows or secure desktops.
+- `POST /v1/power` is separately authorized. After a two-second hold, `prepare` consumes the controls ticket for a new confirmation ticket. A separate tap sends `confirm`. Dismissal or focus loss before confirmation cancels on the Watch and attempts `cancel`. The Watch clears the prompt after five seconds and the PC expires the ticket at six. A busy host refuses confirmation. One accepted request can initiate one normal shutdown. The fixed Windows invocation uses [zero timeout and no force flag](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/shutdown). All power tests used a fake. Never exercise this against a live PC during development.
+
+### Mac checks for 1.1
+
+At `12ba5a2` the host had 65 passing checks. Final source used the same Mac and Xcode as above. Temporary SDK 8.0.428 was at `/tmp/pcc-watch/Controls.J03vnf/sdk`. With `STAGE=/tmp/pcc-watch/Controls.J03vnf`, `DOTNET_ROOT="$STAGE/sdk"` and the SDK on PATH, the portable commands under **Reproduce on this Mac** were rerun, using the existing plugin dependencies and `npm run build`. Results were 101 host checks, 17 audio, 22 window, 14 prayer, 15 settings, 14 offline updater checks and 16 Swift tests, all passing. WPF UpdatePopup only cross-built. The plugin built with existing circular dependency warnings. Swift ↔ Kestrel exercised a wrong pin, pairing, stale volume, display write, switching to a second simulated output at 9%, canceled fake power and pointer motion.
+
+```bash
+dotnet build App/PCCompanion -c Debug -r win-x64 -p:EnableWindowsTargeting=true
+dotnet publish App/PCCompanion/PCCompanion.csproj -r win-x64 -c Release --self-contained \
+  -p:PublishSingleFile=true -p:EnableWindowsTargeting=true -o "$PWD/publish/PC-Companion-Watch-1.1/Windows-x64"
+project=Watch/PCCompanion.xcodeproj
+id=00455246-5508-41D7-AED3-B6A74A17DF62
+xcodebuild -project "$project" -scheme PCCompanion -derivedDataPath "$STAGE/sim" \
+  -configuration Debug -destination "platform=watchOS Simulator,id=$id" build
+xcrun simctl install "$id" "$STAGE/sim/Build/Products/Debug-watchsimulator/PCCompanion.app"
+xcrun simctl launch --terminate-running-process "$id" com.ski24.pccompanion.watchkitapp --fake-pc --page=1
+xcrun simctl io "$id" screenshot "$STAGE/0-1.png"
+xcodebuild -project "$project" -scheme PCCompanion -derivedDataPath "$STAGE/device" \
+  -configuration Release -destination 'generic/platform=watchOS' -allowProvisioningUpdates build
+app="$STAGE/device/Build/Products/Release-watchos/PCCompanion.app"
+codesign --verify --deep --strict --verbose=2 "$app"
+xcrun devicectl device install app --device "$WATCH_ID" "$app" --timeout 50
+xcrun devicectl device process launch --device "$WATCH_ID" com.ski24.pccompanion.watchkitapp --timeout 30
+xcrun devicectl device info apps --device "$WATCH_ID" --bundle-id com.ski24.pccompanion.watchkitapp --timeout 25
+```
+
+Debug and self-contained Release Windows cross-builds passed. Windows execution remains pending. The x64 PE includes WinRT, Windows SDK, NAudio WASAPI, Kestrel and runtime configuration. EXE SHA-256 for this copy is `3d868e10cca53964dd54effae00020a44b6f761f5f01eb7a2db3fabaa6ec37df`.
+
+Simulator builds and device Release passed with the unused App Intents metadata warning. Both simulator sizes launched with fake data. Use page indices 0–4 or `--pad` with `--fake-pc`. On the larger simulator, tapped Switch output, verified the headphones level of 18%, turned the simulated Crown and swiped back to Playback. Captured all five pages and the larger trackpad. Signature and hardware provisioning verified. Installed and launched 1.1 (4) without simulator arguments on the physical Watch. See [handoff](APPLE_WATCH_HANDOFF.md) for outstanding measurements.

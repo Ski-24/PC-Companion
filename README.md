@@ -102,6 +102,19 @@ and the Couch/Morning scenes:
   <img src="docs/screenshots/settings-detail.png" alt="Settings expanded" height="800">
 </p>
 
+## Apple Watch remote (development branch)
+
+The watch-only app connects directly to the tray on a trusted Private home network.
+Remote access starts off. Open **Apple Watch** in the tray menu to enable it and
+approve a Watch. New pairings control volume and mute. Select the paired Watch
+and choose **Allow controls and trackpad** for output switching, playback, display
+controls, shortcuts, window moves and a touch surface. Shutdown has a separate
+permission and confirmation.
+
+Use the matching Windows and watchOS builds from this branch.
+See the [setup and hardware test guide](docs/APPLE_WATCH_HANDOFF.md) and
+[protocol, reuse decisions and test commands](docs/APPLE_WATCH_CHECKS.md).
+
 ## Download & install
 
 > **Most users want this section.** No SDK, no runtime, no admin rights.
