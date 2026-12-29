@@ -24,6 +24,11 @@ var file = Path.Combine(work, "player.html");
 File.WriteAllText(file, """
     <!doctype html><title>Windowed player test</title>
     <input id="search" type="search" placeholder="Search">
+    <form role="search" autocomplete="off">
+        <input id="query" type="text" name="search_query" role="combobox" aria-label="Search"
+               aria-autocomplete="list" aria-controls="results" aria-expanded="false" autocomplete="off">
+        <div id="results" role="listbox" hidden></div>
+    </form>
     <input id="secret" type="password">
     <input id="fixed" readonly>
     <div id="movie_player" class="html5-video-player playing-mode" tabindex="0"
@@ -34,7 +39,7 @@ File.WriteAllText(file, """
     </div>
     <div tabindex="0" id="outside" role="group" aria-label="Page">Page</div>
     <script>
-    const ids = ['movie_player','surface','slider','search','secret','fixed','editor','outside'];
+    const ids = ['movie_player','surface','slider','search','query','secret','fixed','editor','outside'];
     let index = 0;
     setInterval(() => document.getElementById(ids[index++ % ids.length]).focus(), 750);
     </script>
@@ -53,13 +58,13 @@ var address = site.ServerFeatures.Get<IServerAddressesFeature>()!.Addresses.Sing
 var start = new ProcessStartInfo(chrome) { UseShellExecute = false };
 foreach (var flag in new[] { "--user-data-dir=" + Path.Combine(work, "profile"), "--no-first-run",
     "--no-default-browser-check", "--disable-background-networking", "--disable-sync", "--new-window",
-    "--force-renderer-accessibility", "--window-size=870,650", address })
+    "--window-size=870,650", address })
     start.ArgumentList.Add(flag);
 
 using var browser = Process.Start(start) ?? throw new Exception("Chrome did not start.");
 try
 {
-    var pending = new HashSet<string> { "movie_player", "surface", "slider", "search", "secret", "fixed", "editor", "outside" };
+    var pending = new HashSet<string> { "movie_player", "surface", "slider", "search", "query", "secret", "fixed", "editor", "outside" };
     var timer = Stopwatch.StartNew();
     string? playerId = null;
     string? previous = null;
@@ -107,7 +112,7 @@ try
                 if (playerId != match.PlayerId) throw new Exception("Player identity changed between children");
             }
             else if (match != null) throw new Exception($"Unrelated focus accepted on {id}");
-            if (id is "search" or "editor" or "fixed" or "secret")
+            if (id is "search" or "query" or "editor" or "fixed" or "secret")
             {
                 var bounds = focused.Current.BoundingRectangle;
                 var point = ((int)(bounds.X + bounds.Width / 2), (int)(bounds.Y + bounds.Height / 2));
@@ -122,6 +127,22 @@ try
                     if (target == null)
                     {
                         Console.WriteLine($"No text target for {id}, type {focused.Current.ControlType.ProgrammaticName}, framework {focused.Current.FrameworkId}, explicit password property {focused.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty, true) is false}");
+                        continue;
+                    }
+                    if (id == "query")
+                    {
+                        Console.WriteLine($"Autocomplete text pattern {focused.TryGetCurrentPattern(TextPattern.Pattern, out _)}");
+                        var entry = new TextEntry(TimeProvider.System, () => point, TextFocus.Capture);
+                        var probe = entry.Click("test")!;
+                        var (_, offer) = entry.Handle("test", new TextRequest(probe), () => true).GetAwaiter().GetResult();
+                        if (offer == null || AutomationElement.FocusedElement?.Current.AutomationId != id) continue;
+                        var (code, _) = entry.Handle("test", new TextRequest(offer.Ticket, "hello مرحبا"), () => true).GetAwaiter().GetResult();
+                        if (code != 204) continue;
+                        Thread.Sleep(60);
+                        if (focused.GetCurrentPropertyValue(ValuePattern.ValueProperty) as string != "hello مرحبا")
+                            throw new Exception("Autocomplete value not applied");
+                        Console.WriteLine("PASS browser autocomplete probe and insert");
+                        pending.Remove(id);
                         continue;
                     }
                     if (TextFocus.Capture((-10000, -10000)) != null) throw new Exception("Unrelated click accepted");

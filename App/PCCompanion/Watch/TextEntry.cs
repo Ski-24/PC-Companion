@@ -39,37 +39,51 @@ internal sealed class TextEntry(TimeProvider clock, Func<(int X, int Y)?> pointe
             text.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029'))) return (400, null);
 
         var start = clock.GetTimestamp();
+        var budget = TimeSpan.FromMilliseconds(request.Text == null ? 1650 : 950);
         bool Current() => ReferenceEquals(Volatile.Read(ref _grant), claimed) && authorized() &&
-            clock.GetElapsedTime(start) < TimeSpan.FromMilliseconds(950) &&
-            clock.GetElapsedTime(grant.Started) < TimeSpan.FromSeconds(grant.Binding == null ? 2 : 90);
+            clock.GetElapsedTime(start) < budget &&
+            clock.GetElapsedTime(grant.Started) < TimeSpan.FromSeconds(grant.Binding == null ? 3 : 90);
 
-        if (request.Text == null) await Task.Delay(95); // let the clicked control acquire focus
-        if (!Current() || !_worker.Wait(0)) return (409, null);
-        var work = Task.Run<(int, TextOffer?)>(() =>
+        // Chrome may construct its accessibility tree only after focus changes.
+        // Retry observation only. Never queue an insertion or repeat a click.
+        int[] waits = request.Text == null ? [70, 120, 220, 360] : [0];
+        foreach (int delay in waits)
         {
+            if (delay > 0) await Task.Delay(delay);
+            if (!Current()) return (409, null);
+            if (!_worker.Wait(0)) continue;
+            var work = Task.Run<(int, TextOffer?)>(() =>
+            {
+                try
+                {
+                    if (!Current()) return (409, null);
+                    var target = focus(grant.Binding == null ? grant.Point : null);
+                    if (!Current()) return (409, null);
+                    if (request.Text is { } value)
+                        return target != null && target.Binding == grant.Binding && target.Insert(value, Current)
+                            ? (204, null) : (409, null);
+                    if (target == null) return (204, null);
+                    var offer = claimed with { Binding = target.Binding, Ticket = Guid.NewGuid().ToString("N"),
+                        Started = clock.GetTimestamp() };
+                    if (!ReferenceEquals(Interlocked.CompareExchange(ref _grant, offer, claimed), claimed))
+                        return (409, null);
+                    return (200, new TextOffer(offer.Ticket, target.Append));
+                }
+                catch (Exception) { return request.Text == null ? (204, null) : (409, null); }
+                finally { _worker.Release(); }
+            });
             try
             {
-                if (!Current()) return (409, null);
-                var target = focus(grant.Binding == null ? grant.Point : null);
-                if (!Current()) return (409, null);
-                if (request.Text is { } value)
-                    return target?.Binding == grant.Binding && target != null && target.Insert(value, Current)
-                        ? (204, null) : (409, null);
-                if (target == null) return (204, null);
-                var offer = claimed with { Binding = target.Binding, Ticket = Guid.NewGuid().ToString("N"),
-                    Started = clock.GetTimestamp() };
-                if (!ReferenceEquals(Interlocked.CompareExchange(ref _grant, offer, claimed), claimed))
-                    return (409, null);
-                return (200, new TextOffer(offer.Ticket, target.Append));
+                var remaining = budget - clock.GetElapsedTime(start);
+                var result = await work.WaitAsync(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
+                if (result.Item1 != 204 || request.Text != null) return result;
             }
-            catch (Exception) { return (409, null); } // UIA providers can disappear during navigation.
-            finally { _worker.Release(); }
-        });
-        try { return await work.WaitAsync(TimeSpan.FromSeconds(1)); }
-        catch (TimeoutException)
-        {
-            Interlocked.CompareExchange(ref _grant, null, claimed);
-            return (409, null);
+            catch (TimeoutException)
+            {
+                Interlocked.CompareExchange(ref _grant, null, claimed);
+                return (409, null);
+            }
         }
+        return request.Text == null ? (204, null) : (409, null);
     }
 }

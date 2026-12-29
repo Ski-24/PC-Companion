@@ -349,6 +349,19 @@ try
     Check("one right click reaches the pointer service without a left click", inputs.SequenceEqual(["right"]));
     inputs.Clear();
     lease = (await secondary.Content.ReadFromJsonAsync<Receipt>())!;
+    int probes = 0, inserts = 0;
+    var delayed = new TextEntry(time, () => (1, 1), point =>
+        ++probes < 3 ? null : new TextTarget("delayed", false, (_, valid) => valid() && ++inserts == 1));
+    string probeKey = delayed.Click("test")!;
+    var (_, delayedOffer) = await delayed.Handle("test", new TextRequest(probeKey), () => true);
+    Check("late browser focus is observed without repeating click", delayedOffer != null && probes == 3);
+    var insertion = new TextRequest(delayedOffer!.Ticket, "hello");
+    Check("one insert after delayed focus", (await delayed.Handle("test", insertion, () => true)).Item1 == 204 &&
+        (await delayed.Handle("test", insertion, () => true)).Item1 == 409 && inserts == 1);
+    string canceled = delayed.Click("test")!;
+    var pendingText = delayed.Handle("test", new TextRequest(canceled), () => true);
+    delayed.Clear();
+    Check("changed click cancels pending detection", (await pendingText).Item1 == 409);
     Check("right click cannot open keyboard", lease.TextProbe == null);
     async Task<string> LeftClick()
     {

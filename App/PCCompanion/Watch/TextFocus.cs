@@ -35,7 +35,7 @@ internal static class TextFocus
 
         bool web = false, owned = false;
         var node = field;
-        for (int i = 0; node != null && i < 40; i++, node = TreeWalker.RawViewWalker.GetParent(node))
+        for (int i = 0; node != null && i < 96; i++, node = TreeWalker.RawViewWalker.GetParent(node))
         {
             var parent = node.Current;
             if (parent.IsPassword) return null;
@@ -50,7 +50,7 @@ internal static class TextFocus
             }
             nint handle = parent.NativeWindowHandle;
             if (handle == window || handle != 0 && GetAncestor(handle, 2) == window) owned = true;
-            if (handle == window) break;
+            if (handle == window || owned && web) break;
         }
         // Ordinary native single-line edits only. Terminals, documents,
         // custom editors and non-editable combo pickers get no grant.
@@ -61,8 +61,9 @@ internal static class TextFocus
             field.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty, true) is not false ||
             !field.TryGetCurrentPattern(ValuePattern.Pattern, out var raw) ||
             raw is not ValuePattern value || value.Current.IsReadOnly) return null;
-        if (info.ControlType == ControlType.ComboBox &&
-            !field.TryGetCurrentPattern(TextPattern.Pattern, out _)) return null;
+        // Browser autocomplete boxes often expose writable ValuePattern
+        // without TextPattern. Never accept a native drop-down list.
+        if (info.ControlType == ControlType.ComboBox && !web) return null;
         var original = value.Current.Value;
         if (original.Length > 4096 || original.Any(char.IsControl)) return null;
 
@@ -70,7 +71,8 @@ internal static class TextFocus
         // Otherwise preserve all existing text and offer explicit append.
         int start = original.Length, length = 0;
         if (original.Length > 0 && field.TryGetCurrentPattern(TextPattern.Pattern, out var pattern) &&
-            pattern is TextPattern text && text.GetSelection() is [var selection])
+            pattern is TextPattern text && text.SupportedTextSelection != SupportedTextSelection.None &&
+            text.GetSelection() is [var selection])
         {
             var prefix = text.DocumentRange;
             prefix.MoveEndpointByRange(TextPatternRangeEndpoint.End, selection, TextPatternRangeEndpoint.Start);
