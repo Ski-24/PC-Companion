@@ -55,7 +55,9 @@ internal sealed class WatchServer(Pairings clients, AudioControl control, Func<I
             options.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(15);
             options.Listen(address, Port, endpoint =>
             {
-                endpoint.Protocols = HttpProtocols.Http1;
+                // Multiplex the pad's bounded in-flight moves on one pinned TLS
+                // connection where available. Keep HTTP/1.1 for older clients.
+                endpoint.Protocols = HttpProtocols.Http1AndHttp2;
                 endpoint.UseHttps(tls =>
                 {
                     tls.ServerCertificate = identity;

@@ -121,12 +121,17 @@ final class ControlTests: XCTestCase {
         for depth in [1, 3] {
             let pc = SimulatedPC(), client = PadClient()
             pc.motionWindow = depth
+            pc.padDelay = 122
             client.start(pc)
             try await until { client.ready }
-            for _ in 0..<20 { client.move(2, -1, gain: 2) }
+            for _ in 0..<20 {
+                client.move(2, -1, gain: 2)
+                try await Task.sleep(for: .milliseconds(6))
+            }
             client.send("click")
             try await until { pc.events.last?.action == "click" }
             XCTAssertEqual(pc.maxConcurrent, depth)
+            XCTAssertLessThan(pc.events.count, 12)
             XCTAssertEqual(pc.events.reduce(0) { $0 + $1.x }, 80)
             XCTAssertEqual(pc.events.reduce(0) { $0 + $1.y }, -40)
             XCTAssertEqual(pc.events.filter { $0.action == "click" }.count, 1)
@@ -144,5 +149,82 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(deck.panel?.item("brightness")?.value, 29)
         XCTAssertEqual(deck.panel?.item("display.1")?.on, true)
         XCTAssertNil(deck.selected)
+    }
+
+    @MainActor func testVideoStepsLeaveWindowsMasterUntouched() async throws {
+        let pc = SimulatedPC(), deck = Deck()
+        let before = try await pc.read()
+        deck.open(pc, "controls")
+        try await until { deck.panel != nil }
+        XCTAssertNil(deck.panel?.item("controller"))
+        deck.perform("videoUp")
+        try await until { !deck.busy }
+        XCTAssertEqual(pc.videoLevel, 55)
+        deck.perform("videoDown")
+        try await until { !deck.busy }
+        XCTAssertEqual(pc.videoLevel, 50)
+        pc.videoFocused = false
+        deck.perform("videoUp")
+        try await until { !deck.busy }
+        XCTAssertEqual(pc.videoLevel, 50)
+        deck.refresh()
+        try await until { deck.panel != nil }
+        XCTAssertNil(deck.panel?.item("videoUp"))
+        let after = try await pc.read()
+        XCTAssertEqual(before.volume, after.volume)
+        XCTAssertEqual(before.muted, after.muted)
+    }
+
+    @MainActor func testRecoverLostDragWithoutReplayingMotionOrClicks() async throws {
+        let client = PadClient(), pc = SimulatedPC()
+        client.start(pc)
+        try await until { client.ready }
+        client.send("down")
+        try await until { pc.events.last?.action == "down" }
+        pc.padFailure = PanelError.stale
+        client.move(40, 30, gain: 2)
+        client.send("up")
+        client.send("right")
+        try await until { pc.opened == 2 && client.ready }
+        XCTAssertNil(client.problem)
+        XCTAssertFalse(client.dragging)
+        client.move(2, 3, gain: 2)
+        client.send("click")
+        try await until { pc.events.last?.action == "click" }
+        XCTAssertEqual(pc.events.map(\.action), ["down","close","move","click"])
+        XCTAssertEqual(pc.events.reduce(0) { $0 + $1.x }, 4)
+        client.stop()
+    }
+
+    @MainActor func testSlowIdleRenewalAndNoAutoRetryForRevocation() async throws {
+        let client = PadClient(), pc = SimulatedPC()
+        client.start(pc)
+        try await until { client.ready }
+        pc.padDelay = 1020
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertEqual(pc.opened, 1)
+        XCTAssertTrue(client.ready)
+        pc.padDelay = 25
+        pc.padFailure = RemoteError.revoked
+        client.send("right")
+        try await until { client.problem != nil }
+        XCTAssertFalse(client.ready)
+        XCTAssertEqual(client.problem, RemoteError.revoked.localizedDescription)
+        XCTAssertEqual(pc.opened, 1)
+        client.stop()
+    }
+
+    @MainActor func testAutomaticRecoveryStopsOnPageExit() async throws {
+        let client = PadClient(), pc = SimulatedPC()
+        client.start(pc)
+        try await until { client.ready }
+        pc.padFailure = RemoteError.offline
+        client.send("click")
+        try await until { !client.ready }
+        client.stop()
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(pc.opened, 1)
+        XCTAssertFalse(client.ready)
+        XCTAssertFalse(pc.events.contains { $0.action == "click" })
     }
 }

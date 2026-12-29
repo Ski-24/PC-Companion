@@ -228,6 +228,9 @@ internal sealed class DualSenseGopherControls : IDisposable
         return pixels;
     }
 
+    internal static bool StepVideoVolume(nint target, bool up) =>
+        TapKey(target, up ? (ushort)0x26 : (ushort)0x28, extended: true);
+
     private static bool TapKey(nint target, ushort key, bool extended)
     {
         if (target == 0 || target != GetForegroundWindow() || IsDown(key) ||

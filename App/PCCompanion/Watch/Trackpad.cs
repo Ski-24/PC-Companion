@@ -8,6 +8,11 @@ internal sealed class Trackpad : IDisposable
     private readonly TimeProvider _clock;
     private readonly Func<string, int, int, bool> _send;
     private readonly ITimer _timer;
+    private readonly ITimer _frames;
+    private int _dx, _dy, _steps;
+    private long _frameStart;
+    private static readonly TimeSpan Frame = TimeSpan.FromMilliseconds(16);
+    private static readonly TimeSpan InputLifetime = TimeSpan.FromMilliseconds(1200);
     private string? _owner;
     private string? _ticket;
     private long _last;
@@ -21,18 +26,68 @@ internal sealed class Trackpad : IDisposable
     {
         _clock = clock;
         _send = send;
+        _frames = clock.CreateTimer(_ => Tick(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         _timer = clock.CreateTimer(_ => Expire(), null, TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(100));
+    }
+
+    // Apply the first part immediately. Spread a network burst over at most
+    // two more controller-sized frames. Retain integer remainders, never
+    // extrapolate, and drain before a button, wheel, or direction reversal.
+    private bool Move(int x, int y)
+    {
+        if ((_dx * x < 0 || _dy * y < 0 || Math.Abs(_dx + x) > 2048 || Math.Abs(_dy + y) > 2048)
+            && !Flush()) return false;
+        bool running = _steps > 0;
+        _dx += x;
+        _dy += y;
+        _steps = Math.Clamp(Math.Max(Math.Abs(_dx), Math.Abs(_dy)) / 4, 1, 3);
+        if (running) return true;
+        _frameStart = _clock.GetTimestamp();
+        if (!Step()) return false;
+        if (_steps > 0) _frames.Change(Frame, Frame);
+        return true;
+    }
+
+    private bool Step()
+    {
+        int x = _dx / _steps, y = _dy / _steps;
+        _dx -= x;
+        _dy -= y;
+        if (--_steps == 0) _frames.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        return (x == 0 && y == 0) || _send("move", x, y);
+    }
+
+    private bool Flush()
+    {
+        if (_steps == 0) return true;
+        _steps = 1;
+        return Step();
+    }
+
+    internal void Tick()
+    {
+        lock (_gate)
+        {
+            if (_stopped || _steps == 0 || _ticket == null) return;
+            if (_clock.GetElapsedTime(_last) >= InputLifetime) { Release(); return; }
+            if (_clock.GetElapsedTime(_frameStart) < TimeSpan.FromMilliseconds(10)) return;
+            _frameStart = _clock.GetTimestamp();
+            if (!Step()) Release();
+        }
     }
 
     public void Expire()
     {
         lock (_gate)
-            if (_owner != null && _clock.GetElapsedTime(_last) >= TimeSpan.FromMilliseconds(1200))
+            if (_owner != null && _clock.GetElapsedTime(_last) >=
+                (_held || _pending.Count > 0 || _steps > 0 ? InputLifetime : TimeSpan.FromSeconds(3)))
                 Release();
     }
 
     private void Release()
     {
+        if (_steps > 0) _frames.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _dx = _dy = _steps = 0;
         if (_held) _held = !_send("up", 0, 0);
         _ticket = null;
         _pending.Clear();
@@ -61,6 +116,9 @@ internal sealed class Trackpad : IDisposable
             {
                 if (_owner != client || _ticket == null || _ticket != input.Ticket) return (409, null);
                 var (_, action, x, y, sequence) = input;
+                // Only a harmless idle renewal may use the longer grace period.
+                if (action is not ("close" or "keep") && _clock.GetElapsedTime(_last) >= InputLifetime)
+                    return (409, null);
                 if (x is < -2048 or > 2048 || y is < -2048 or > 2048 ||
                     (action != "move" && x != 0) || (action is not ("move" or "scroll") && y != 0))
                     return (400, null);
@@ -73,7 +131,7 @@ internal sealed class Trackpad : IDisposable
                         return (409, null);
                     while (_pending.Remove(_next, out var delta))
                     {
-                        if (!_send("move", delta.X, delta.Y)) { Release(); return (503, null); }
+                        if (!Move(delta.X, delta.Y)) { Release(); return (503, null); }
                         _next++;
                         _last = _clock.GetTimestamp();
                     }
@@ -84,10 +142,13 @@ internal sealed class Trackpad : IDisposable
                 {
                     case "close": Release(); return (204, null);
                     case "keep": break;
-                    case "move" or "scroll":
+                    case "move":
+                        if (!Move(x, y)) { Release(); return (503, null); }
+                        break;
+                    case "scroll":
                     case "click" or "right" or "down" when !_held:
                     case "up" when _held:
-                        if (!_send(action, x, y)) { Release(); return (503, null); }
+                        if (!Flush() || !_send(action, x, y)) { Release(); return (503, null); }
                         if (action is "down" or "up") _held = action == "down";
                         break;
                     default: return (400, null);
@@ -108,6 +169,7 @@ internal sealed class Trackpad : IDisposable
             _stopped = true;
             Release();
             _timer.Dispose();
+            _frames.Dispose();
         }
     }
 }

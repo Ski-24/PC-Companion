@@ -73,6 +73,9 @@ import SwiftUI
         .ignoresSafeArea(.container, edges: .bottom)
         .onAppear { pad.start(link) }
         .onDisappear { pad.stop() }
+        .onChange(of: pad.ready) { _, ready in
+            if !ready { moved = false; last = .zero; scrollRemainder = 0 }
+        }
         .onChange(of: phase) { _, next in if next != .active { pad.stop(); dismiss() } }
     }
 }

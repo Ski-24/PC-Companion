@@ -200,6 +200,20 @@ try
     Task<HttpResponseMessage> Change(Panel state, string id, int? value = null, string target = "main") =>
         value == null ? http.PostAsJsonAsync("control", new {state.Ticket, id, target}) :
                         http.PostAsJsonAsync("control", new {state.Ticket, id, value, target});
+    Check("YouTube HTTPS document allowed", VideoPlayer.IsVideo("https://www.youtube.com/watch?v=example"));
+    Check("non-video, wrong host, userinfo and insecure documents rejected",
+        new[] { "https://youtube.com/results", "http://youtube.com/watch", "https://youtube.com.evil.invalid/watch",
+            "https://youtube.com@other.invalid/watch", "https://test@youtube.com/watch", null }.All(u => !VideoPlayer.IsVideo(u)));
+    var up = VideoPlayer.Choices("player-A").First();
+    var steps = new List<bool>();
+    bool Step(bool higher) { steps.Add(higher); return true; }
+    Check("only two player intents and no binding in reply", VideoPlayer.Choices("player-A").Length == 2 &&
+        !JsonSerializer.Serialize(up, json).Contains("player-A") && VideoPlayer.Choices(null).Length == 0);
+    Check("player must remain focused and approved",
+        !VideoPlayer.Apply(up, "player-B", () => true, Step) &&
+        !VideoPlayer.Apply(up, null, () => true, Step) &&
+        !VideoPlayer.Apply(up, "player-A", () => false, Step) &&
+        !VideoPlayer.Apply(up with { Id = "key" }, "player-A", () => true, Step) && steps.Count == 0);
     var view = await Page("controls");
     Check("control permission excludes shutdown", !view.Items.Any(x => x.Id == "shutdown"));
     var cycle = examples.GetProperty("cycle").Deserialize<Selection>(json)!;
@@ -213,6 +227,20 @@ try
     await Status("cycle", Cycle(view), 200);
     await Status("duplicate cycle", Cycle(view), 409);
     Check("one toggle only", source.Changes == 1);
+    var currentAudio = fake.State;
+    Task<HttpResponseMessage> Video(Panel page, string id) => http.PostAsJsonAsync("control", new {page.Ticket, id});
+    view = await Page("controls");
+    await Status("player only volume up", Video(view, "videoUp"), 200);
+    await Status("video grant single use", Video(view, "videoUp"), 409);
+    Check("video gain is independent", source.Player == 55 && currentAudio == fake.State);
+    await Status("player only volume down", Video(await Page("controls"), "videoDown"), 200);
+    view = await Page("controls");
+    source.Focus = "other";
+    await Status("reject player change mid tap", Video(view, "videoUp"), 409);
+    source.Focus = null;
+    await Status("unfocused player ignored", Video(await Page("controls"), "videoUp"), 409);
+    await Status("controller shortcut retired", Video(await Page("controls"), "controller"), 409);
+    Check("no master or per app fallback", source.Player == 50 && currentAudio == fake.State);
     await Status("old Crown write after Watch cycle", Turn(prior, 90), 409);
     Check("Watch cycle keeps new level", (await Read()).Volume == 9 && fake.State.Id != prior.OutputId);
     view = await Page("controls");
@@ -296,6 +324,33 @@ try
     time.Advance(2);
     Check("missing moves expire without replay", reordered.Handle("watch", new(interrupted.Ticket, "move", 7, 0, 1), () => true).Item1 == 409 &&
         positions.SequenceEqual([1, 2, 3, 0]));
+    var traces = new List<(string Action, int X, int Y)>();
+    using var smooth = new Trackpad(time, (a,x,y) => { traces.Add((a,x,y)); return true; });
+    var ticket = smooth.Handle("watch", null, () => true).Item2!.Ticket;
+    int Input(string action, int x = 0, int y = 0, int? seq = null) =>
+        smooth.Handle("watch", new(ticket, action, x, y, seq), () => true).Item1;
+    Check("first movement frame delivered immediately", Input("move", 38, -20, 1) == 200 &&
+        traces.Count == 1 && traces[0].X is > 0 and < 38);
+    time.AdvanceMs(16); smooth.Tick();
+    time.AdvanceMs(16); smooth.Tick();
+    Check("movement split without drift", traces.Count == 3 && traces.Sum(i => i.X) == 38 && traces.Sum(i => i.Y) == -20);
+    Input("move", 100, -29, 2);
+    Input("move", -39, 11, 3);
+    Check("reverse motion then button flushes remaining frames", Input("click") == 200 &&
+        traces.Last().Action == "click" && traces.Sum(i => i.X) == 99 && traces.Sum(i => i.Y) == -38);
+    ticket = smooth.Handle("watch", null, () => true).Item2!.Ticket;
+    Input("move", 65, 10, 1);
+    int beforeClose = traces.Count;
+    Input("close");
+    time.Advance(1); smooth.Tick();
+    Check("close cancels outstanding frames", traces.Count == beforeClose);
+    ticket = smooth.Handle("watch", null, () => true).Item2!.Ticket;
+    time.Advance(2);
+    Check("idle grace allows only keep, never late input", Input("click") == 409 && Input("move", 1, 2, 1) == 409 &&
+        Input("keep") == 200 && traces.Count == beforeClose);
+    ticket = smooth.Handle("watch", null, () => true).Item2!.Ticket;
+    time.Advance(4);
+    Check("idle session expires", Input("keep") == 409);
     var held = new List<string>();
     using var exiting = new Trackpad(time, (action, _, _) => { held.Add(action); return true; });
     var (_, session) = exiting.Handle("watch", null, () => true);
@@ -312,6 +367,7 @@ sealed class Clock : TimeProvider
 {
     private long _now;
     public override long GetTimestamp() => _now;
+    public void AdvanceMs(int milliseconds) => _now += milliseconds * TimestampFrequency / 1000;
     public void Advance(int seconds) => _now += seconds * TimestampFrequency;
 }
 
@@ -341,14 +397,18 @@ sealed class FakePanel(FakeOutput output) : IPanelSource
     public string Display = "main";
     public int Value = 40;
     public int Changes;
+    public string? Focus = "video";
+    public int Player = 50;
     public Task<Panel> Read(string page) => Task.FromResult(page == "display" ?
         new Panel([new Choice("brightness","Brightness", null, Value, 0, 100, Display),
             new Choice("display.1", "Second", Display == "other", Target:"other")], "Test screen",
             Iqama: new(true, [new("Fajr", 1800000000)])) :
-        new Panel([new Choice("cycle","Switch output", Binding: output.State.Id)]));
+        new Panel([new Choice("cycle","Switch output", Binding: output.State.Id), .. VideoPlayer.Choices(Focus)]));
     public Task<bool> Apply(Choice item, int? value, Func<bool> current)
     {
         if (!current()) return Task.FromResult(false);
+        if (item.Id is "videoUp" or "videoDown")
+            return Task.FromResult(VideoPlayer.Apply(item, Focus, current, up => { Player += up ? 5 : -5; return true; }));
         if (item.Id == "cycle")
         {
             var previous = output.State;

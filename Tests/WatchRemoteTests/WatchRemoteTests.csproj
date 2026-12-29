@@ -14,6 +14,7 @@
     <Compile Include="../../App/PCCompanion/Watch/Pairings.cs" Link="Pairings.cs" />
     <Compile Include="../../App/PCCompanion/Watch/WatchServer.cs" Link="WatchServer.cs" />
     <Compile Include="../../App/PCCompanion/Watch/ControlPanel.cs" Link="ControlPanel.cs" />
+    <Compile Include="../../App/PCCompanion/Watch/VideoPlayer.cs" Link="VideoPlayer.cs" />
     <Compile Include="../../App/PCCompanion/Watch/Trackpad.cs" Link="Trackpad.cs" />
     <None Include="../../docs/watch-v1.json" Link="watch-v1.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

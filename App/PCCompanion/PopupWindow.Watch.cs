@@ -29,15 +29,15 @@ public partial class PopupWindow : IPanelSource
         if (page == "display") return await WatchDisplay();
         if (page == "windows") return WatchWindows();
 
+        var video = await PlayerFocus.Choices();
         var media = await MediaSession.Choices();
         var output = AudioManager.GetCurrentDefaultId();
         return await Dispatcher.InvokeAsync(() =>
         {
             var settings = AppSettings.Current;
-            List<Choice> items = [.. media];
+            List<Choice> items = [.. media, .. video];
             if (AudioManager.ConfiguredSlots(settings).Count >= 2 && !_audioSwitchInProgress)
                 items.Add(new("cycle", "Switch output", Binding: output));
-            items.Add(new("controller", "Controller to mouse", ControllerControlsEnabled));
             return new Panel(items.ToArray(), Prayer: _latestPrayerStatus, Countdown: _latestPrayerCountdown);
         });
     }
@@ -96,6 +96,7 @@ public partial class PopupWindow : IPanelSource
 
     async Task<bool> IPanelSource.Apply(Choice item, int? value, Func<bool> current)
     {
+        if (item.Id is "videoUp" or "videoDown") return await PlayerFocus.Apply(item, current);
         if (item.Id is "play" or "pause" or "previous" or "next" or "seekBack" or "seekForward") return await MediaSession.Apply(item, current);
         if (!current()) return false;
         if (item.Id is "moveAll" or "returnAll" || item.Id.StartsWith("move.") || item.Id.StartsWith("return."))
@@ -111,9 +112,6 @@ public partial class PopupWindow : IPanelSource
                     if (AudioManager.GetCurrentDefaultId() != item.Binding) return false;
                     await DoSwitchAudio();
                     return AudioManager.GetCurrentDefaultId() != item.Binding;
-                case "controller" when ControllerControlsEnabled == item.On:
-                    DoToggleGopher();
-                    return ControllerControlsEnabled != item.On;
             }
             if (DisplayBusy || item.Binding != _watchDisplayRevision.ToString()) return false;
             if (item.Id.StartsWith("display.", StringComparison.Ordinal))

@@ -15,7 +15,6 @@ struct CrownSpeed: View {
 
 @MainActor struct ControlPage: View {
     let deck: Deck
-    let audio: AudioRemote
     let alerts: IqamaAlerts
     let page: Int
     let visible, demo: Bool
@@ -74,21 +73,18 @@ struct CrownSpeed: View {
             let back = panel.item("seekBack") ?? panel.item("previous")
             let forward = panel.item("seekForward") ?? panel.item("next")
             VStack(spacing: 3) {
-                HStack(spacing: 5) {
-                    Text(demo ? "Demo · Playback" : "Playback").foregroundStyle(accent)
-                    if audio.confirmed != nil {
-                        Text("\(audio.volume)%").monospacedDigit()
-                        if audio.muted { Image(systemName: "speaker.slash.fill").foregroundStyle(.orange) }
-                    }
-                }.font(.footnote.bold()).lineLimit(1).minimumScaleFactor(0.72)
+                let video = panel.item("videoUp") != nil && panel.item("videoDown") != nil
+                Text(demo ? "Demo · Video volume" : video ? "YouTube volume" : "Focus YouTube for ±")
+                    .foregroundStyle(video ? accent : .secondary)
+                    .font(.footnote.bold()).lineLimit(1).minimumScaleFactor(0.72)
                 VStack(spacing: 0) {
-                    direction("plus", "Volume up", size, audio.confirmed != nil) { audio.turn(2) }
+                    media(panel.item("videoUp"), "plus", size)
                     HStack(spacing: 10) {
                         media(back, back?.id == "seekBack" ? "gobackward.10" : "backward.end.fill", size)
                         media(play, play?.id == "pause" ? "pause.fill" : "play.fill", size, center: true)
                         media(forward, forward?.id == "seekForward" ? "goforward.10" : "forward.end.fill", size)
                     }
-                    direction("minus", "Volume down", size, audio.confirmed != nil) { audio.turn(-2) }
+                    media(panel.item("videoDown"), "minus", size)
                 }
                 HStack(spacing: 4) {
                     if back?.id == "seekBack", let previous = panel.item("previous") {
@@ -152,7 +148,6 @@ struct CrownSpeed: View {
             }
             if !alerts.detail.isEmpty && !demo { Text(alerts.detail).font(.caption2) }
         }
-        if let controller = panel.item("controller") { action(controller) }
     }
 
     private func action(_ item: Choice) -> some View {

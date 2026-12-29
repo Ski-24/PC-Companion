@@ -48,6 +48,9 @@ struct MotionQueue {
     @ObservationIgnored private var queue = MotionQueue()
     @ObservationIgnored private var worker: Task<Void, Never>?
     @ObservationIgnored private var heartbeat: Task<Void, Never>?
+    @ObservationIgnored private var cadence: Task<Void, Never>?
+    @ObservationIgnored private var nextMove = ContinuousClock.now
+    @ObservationIgnored private var renewing = false
     @ObservationIgnored private var epoch = 0
     @ObservationIgnored private var last = ContinuousClock.now
     @ObservationIgnored private var motion: [Int: Task<Void, Never>] = [:]
@@ -59,25 +62,33 @@ struct MotionQueue {
     func start(_ client: ControlLink) {
         stop()
         problem = nil
+        open(client, attempt: 0)
+    }
+
+    private func open(_ client: ControlLink, attempt: Int) {
         link = client
         let current = epoch
         worker = Task {
             do {
+                if attempt > 0 { try await Task.sleep(for: .milliseconds(attempt == 1 ? 120 : 550)) }
+                try Task.checkCancellation()
                 let data = try await client.exchange("pad", nil)
                 guard current == epoch else { return }
                 accept(try JSONDecoder().decode(Receipt.self, from: data))
                 last = .now
+                nextMove = .now
                 ready = true
                 worker = nil
                 heartbeat = Task {
                     while epoch == current && !Task.isCancelled {
                         do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
                         guard current == epoch else { return }
-                        if last.duration(to: .now) > .milliseconds(950) { interrupt(); return }
-                        if worker == nil && motion.isEmpty && last.duration(to: .now) > .milliseconds(250) { send("keep") }
+                        let idle = renewing && queue.empty && !dragging
+                        if last.duration(to: .now) > .milliseconds(idle ? 2300 : 950) { interrupt(); return }
+                        if worker == nil && motion.isEmpty && queue.empty && last.duration(to: .now) > .milliseconds(250) { send("keep") }
                     }
                 }
-            } catch { if epoch == current { interrupt(error) } }
+            } catch { if epoch == current { interrupt(error, attempt: attempt) } }
         }
     }
 
@@ -112,7 +123,21 @@ struct MotionQueue {
         // continue to use one rotating receipt per event.
         while window > 1 && queue.startsWithMove {
             if let oldest = motion.keys.min(), next - oldest >= window { return }
+            // Coalesce touch samples between sends instead of filling all
+            // three slots at once, then waiting for a burst of responses.
+            if cadence != nil { return }
+            if nextMove > .now {
+                let due = nextMove
+                cadence = Task {
+                    do { try await Task.sleep(until: due, clock: .continuous) } catch { return }
+                    guard current == epoch else { return }
+                    cadence = nil
+                    pump()
+                }
+                return
+            }
             guard let e = queue.pop() else { break }
+            nextMove = .now + .milliseconds(24)
             let seq = next
             next += 1
             let event = PadEvent(ticket: token, action: e.action, x: e.x, y: e.y, sequence: seq)
@@ -130,11 +155,13 @@ struct MotionQueue {
         // Never let a button, wheel or keep-alive pass an unconfirmed move.
         guard motion.isEmpty, let e = queue.pop() else { return }
         let event = PadEvent(ticket: token, action: e.action, x: e.x, y: e.y)
+        renewing = e.action == "keep" && !dragging
         worker = Task {
             do {
                 let receipt = try await exchange(event, link)
                 guard current == epoch else { return }
                 guard receipt.ticket != token else { throw PanelError.stale }
+                renewing = false
                 accept(receipt)
                 last = .now
                 worker = nil
@@ -147,19 +174,28 @@ struct MotionQueue {
         try Task.checkCancellation()
         let start = ContinuousClock.now
         let data = try await link.exchange("pad", JSONEncoder().encode(event))
-        guard start.duration(to: .now) < .milliseconds(950) else { throw RemoteError.offline }
+        let idle = event.action == "keep" && renewing && queue.empty && !dragging
+        guard start.duration(to: .now) < .milliseconds(idle ? 1900 : 950) else { throw RemoteError.offline }
         return try JSONDecoder().decode(Receipt.self, from: data)
     }
 
-    private func interrupt(_ error: Error = RemoteError.offline) {
-        problem = error.localizedDescription
+    private func interrupt(_ error: Error = RemoteError.offline, attempt: Int = 0) {
+        let client = link
         stop()
+        // Retry only the session handshake. A lost reply never replays an
+        // input, and permission, identity and pairing failures stay visible.
+        let transient = (error as? RemoteError) == .offline || (error as? PanelError) == .stale
+        if transient, attempt < 2, let client { open(client, attempt: attempt + 1) }
+        else { problem = error.localizedDescription }
     }
 
     func stop() {
         epoch += 1
         heartbeat?.cancel()
         worker?.cancel()
+        cadence?.cancel()
+        cadence = nil
+        renewing = false
         for task in motion.values { task.cancel() }
         motion.removeAll()
         worker = nil

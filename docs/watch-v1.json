@@ -21,7 +21,8 @@
     "items": [
       { "id": "cycle", "label": "Switch output" },
       { "id": "play", "label": "Play" },
-      { "id": "controller", "label": "Controller to mouse", "on": false },
+      { "id": "videoUp", "label": "YouTube volume up" },
+      { "id": "videoDown", "label": "YouTube volume down" },
       { "id": "pad", "label": "Trackpad" }
     ],
     "prayer": "Example prayer",
@@ -29,6 +30,7 @@
     "iqama": { "enabled": true, "times": [{ "name": "Fajr", "at": 1800000000 }] },
     "ticket": "22222222222222222222222222222222"
   },
+  "video": { "ticket": "22222222222222222222222222222222", "id": "videoUp" },
   "cycle": { "ticket": "22222222222222222222222222222222", "id": "cycle" },
   "display": {
     "display": "Example display",

@@ -14,6 +14,11 @@ import Foundation
     private var challenge: String?
     private var padTicket = ""
     var motionWindow = 3
+    var videoFocused = true
+    private(set) var videoLevel = 50
+    var padDelay = 35
+    var padFailure: Error?
+    private(set) var opened = 0
     private var requests = 0
     private(set) var maxConcurrent = 0
     private let nextIqama = Int64(Date().timeIntervalSince1970) + 720
@@ -24,16 +29,17 @@ import Foundation
         requests += 1
         maxConcurrent = max(maxConcurrent, requests)
         defer { requests -= 1 }
-        try await Task.sleep(for: .milliseconds(35))
+        try await Task.sleep(for: .milliseconds(route == "pad" ? padDelay : 35))
         guard online else { throw RemoteError.offline }
         let decoder = JSONDecoder(), encoder = JSONEncoder()
         if route == "pad" {
+            if let failure = padFailure { padFailure = nil; throw failure }
             if let body {
                 let event = try decoder.decode(PadEvent.self, from: body)
                 guard event.ticket == padTicket else { throw PanelError.stale }
                 if event.action != "keep" { events.append(event) }
                 if event.sequence == nil { padTicket = UUID().uuidString }
-            } else { padTicket = UUID().uuidString }
+            } else { opened += 1; padTicket = UUID().uuidString }
             return try encoder.encode(Receipt(ticket: padTicket, motionWindow: motionWindow))
         }
         if route == "power", let body {
@@ -51,6 +57,9 @@ import Foundation
             let command = try decoder.decode(Selection.self, from: body)
             guard command.ticket == panelTicket else { throw PanelError.stale }
             switch command.id {
+            case "videoUp", "videoDown":
+                guard videoFocused else { throw PanelError.stale }
+                videoLevel = min(100, max(0, videoLevel + (command.id == "videoUp" ? 5 : -5)))
             case "cycle": swap()
             case "display.0", "display.1":
                 guard let target = command.target else { throw PanelError.stale }
@@ -85,9 +94,12 @@ import Foundation
         } else {
             items = [Choice(id:"cycle",label:"Switch output"), Choice(id:"previous",label:"Previous"),
                      state["play"] == true ? Choice(id:"pause",label:"Pause") : Choice(id:"play",label:"Play"),
-                     Choice(id:"next",label:"Next"), toggle("controller","Controller to mouse"),
+                     Choice(id:"next",label:"Next"),
                      Choice(id:"seekBack",label:"Back 10 seconds"), Choice(id:"seekForward",label:"Forward 10 seconds"),
                      Choice(id:"pad",label:"Trackpad"), Choice(id:"shutdown",label:"Shut Down PC")]
+            if videoFocused {
+                items += [Choice(id:"videoUp", label:"YouTube volume up"), Choice(id:"videoDown", label:"YouTube volume down")]
+            }
         }
         return try encoder.encode(Panel(items:items, display:displayID == "A" ? "Desk display" : "Second display", prayer:"Simulated prayer",
                                         countdown:"12 min", ticket:panelTicket,

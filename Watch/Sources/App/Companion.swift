@@ -43,7 +43,7 @@ private struct RemoteView: View {
         TabView(selection: $page) {
             volume.tag(0)
             ForEach(1...5, id: \.self) { index in
-                ControlPage(deck: deck, audio: remote, alerts: alerts, page: index, visible: page == index && active,
+                ControlPage(deck: deck, alerts: alerts, page: index, visible: page == index && active,
                     demo: simulated, openPad: { pad = true }, openPower: { power = true })
                     .tag(index)
             }
@@ -99,7 +99,7 @@ private struct RemoteView: View {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
                 if pad { continue }
-                if page <= 1 && !switching { remote.refresh() }
+                if page == 0 && !switching { remote.refresh() }
                 deck.refresh()
             }
         }
@@ -153,7 +153,7 @@ private struct RemoteView: View {
     private func updatePage() {
         focused = page == 0
         switching = false
-        remote.connect(page <= 1 ? link : nil)
+        remote.connect(page == 0 ? link : nil)
         let route = page == 2 ? "display" : page == 4 ? "windows" : "controls"
         deck.open(link, route)
     }
