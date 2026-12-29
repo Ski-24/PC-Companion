@@ -7,8 +7,11 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Compile Include="../../App/PCCompanion/Watch/BrowserFocus.cs" Link="BrowserFocus.cs" />
     <Compile Include="../../App/PCCompanion/Watch/VideoPlayer.cs" Link="VideoPlayer.cs" />
     <Compile Include="../../App/PCCompanion/Watch/ControlPanel.cs" Link="ControlPanel.cs" />
+    <Compile Include="../../App/PCCompanion/Watch/TextEntry.cs" Link="TextEntry.cs" />
+    <Compile Include="../../App/PCCompanion/Watch/TextFocus.cs" Link="TextFocus.cs" />
   </ItemGroup>
 </Project>

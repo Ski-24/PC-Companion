@@ -65,7 +65,8 @@ internal sealed class WatchRemote : IDisposable
     {
         using var identity = new WatchIdentity();
         using var audio = new WindowsOutput(_onOutputChanged);
-        using var pad = new Trackpad(TimeProvider.System, PointerInput.Send);
+        var text = new TextEntry(TimeProvider.System, TextFocus.Cursor, TextFocus.Capture);
+        using var pad = new Trackpad(TimeProvider.System, PointerInput.Send, text);
         var session = new Session(network.Address.ToString(), identity.Fingerprint, identity.Clients, pad);
         var panel = new ControlPanel(_source, TimeProvider.System, RequestShutdown);
         identity.Clients.Changed += panel.Forget;
@@ -73,7 +74,7 @@ internal sealed class WatchRemote : IDisposable
         long verified = Stopwatch.GetTimestamp();
         var server = new WatchServer(identity.Clients, new AudioControl(audio, TimeProvider.System),
             peer => !token.IsCancellationRequested && _current == session && network.Allows(peer) &&
-                    Stopwatch.GetElapsedTime(Interlocked.Read(ref verified)) < TimeSpan.FromSeconds(7), panel, pad);
+                    Stopwatch.GetElapsedTime(Interlocked.Read(ref verified)) < TimeSpan.FromSeconds(7), panel, pad, text);
         using var host = server.Build(network.Address, identity.Certificate);
         token.ThrowIfCancellationRequested();
         await host.StartAsync(token);

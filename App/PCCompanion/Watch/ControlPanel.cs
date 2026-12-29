@@ -17,7 +17,7 @@ internal sealed record Panel(Choice[] Items, string? Display = null, string? Pra
     RemoteTheme? Theme = null, bool? Use24Hour = null);
 internal sealed record Selection(string Ticket, string Id, string? Target, int? Value);
 internal sealed record PowerRequest(string Action, string Ticket);
-internal sealed record Receipt(string Ticket, int? MotionWindow = null);
+internal sealed record Receipt(string Ticket, int? MotionWindow = null, string? TextProbe = null);
 internal interface IPanelSource
 {
     Task<Panel> Read(string page);

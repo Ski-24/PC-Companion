@@ -76,10 +76,20 @@ var source = new FakePanel(fake);
 int shutdowns = 0;
 var panel = new ControlPanel(source, time, () => shutdowns++);
 var inputs = new List<string>();
-using var pad = new Trackpad(time, (action,x,y) => { inputs.Add(action); return true; });
+string? fieldId = "input-A";
+var typed = new List<string>();
+var textEntry = new TextEntry(time, () => (42, 14), point =>
+    fieldId == null || point is not (null or (42, 14)) ? null :
+        new TextTarget(fieldId, false, (value, valid) =>
+        {
+            if (!valid()) return false;
+            typed.Add(value);
+            return true;
+        }));
+using var pad = new Trackpad(time, (action,x,y) => { inputs.Add(action); return true; }, textEntry);
 clients.Changed += panel.Forget;
 clients.Changed += pad.Forget;
-using var host = new WatchServer(clients, audio, peer => IPAddress.IsLoopback(peer) && allowed, panel, pad)
+using var host = new WatchServer(clients, audio, peer => IPAddress.IsLoopback(peer) && allowed, panel, pad, textEntry)
     .Build(IPAddress.Loopback, identity);
 await host.StartAsync();
 try
@@ -212,6 +222,7 @@ try
     Check("later limit persists", new Pairings(stored, (_, _) => { }, time, grants).Permission(otherDigest) == Access.Volume);
     await Status("volume-only pairing cannot use controls", http.GetAsync("controls"), 403);
     await Status("volume-only pairing cannot move pointer", http.GetAsync("pad"), 403);
+    await Status("volume-only pairing cannot type", http.PostAsJsonAsync("text", new { ticket = "x", text = "hi" }), 403);
     await Status("volume-only pairing cannot see settings", http.GetAsync("settings"), 403);
     clients.Allow(otherDigest, Access.Controls);
     async Task<Panel> Page(string page) => (await http.GetFromJsonAsync<Panel>(page))!;
@@ -332,6 +343,58 @@ try
     var lease = (await http.GetFromJsonAsync<Receipt>("pad"))!;
     Task<HttpResponseMessage> Pad(string action, Receipt r) => http.PostAsJsonAsync("pad", new {r.Ticket, action});
     await Status("unknown pointer action", Pad("keyboard", lease), 400);
+    using var secondary = await Pad("right", lease);
+    secondary.EnsureSuccessStatusCode();
+    await Status("no duplicate right click", Pad("right", lease), 409);
+    Check("one right click reaches the pointer service without a left click", inputs.SequenceEqual(["right"]));
+    inputs.Clear();
+    lease = (await secondary.Content.ReadFromJsonAsync<Receipt>())!;
+    Check("right click cannot open keyboard", lease.TextProbe == null);
+    async Task<string> LeftClick()
+    {
+        using var reply = await Pad("click", lease);
+        reply.EnsureSuccessStatusCode();
+        lease = (await reply.Content.ReadFromJsonAsync<Receipt>())!;
+        return lease.TextProbe!;
+    }
+    Task<HttpResponseMessage> SendText(string ticket, string text) =>
+        http.PostAsJsonAsync("text", new { ticket, text });
+    async Task<string> Keyboard()
+    {
+        string probe = await LeftClick();
+        using var reply = await http.PostAsJsonAsync("text", new { ticket = probe });
+        reply.EnsureSuccessStatusCode();
+        return (await reply.Content.ReadFromJsonAsync<TextOffer>())!.Ticket;
+    }
+    await Status("no text without a click", SendText(lease.Ticket, "hello"), 409);
+    fieldId = null;
+    var missed = await LeftClick();
+    await Status("non-editable focus opens no keyboard", http.PostAsJsonAsync("text", new { ticket = missed }), 204);
+    fieldId = "search";
+    string field = await Keyboard();
+    fieldId = "other";
+    await Status("field changed before send", SendText(field, "no"), 409);
+    await Status("reject control characters", SendText(await Keyboard(), "a\nb"), 400);
+    await Status("reject oversized text", SendText(await Keyboard(), new string('x', 241)), 400);
+    await Status("no raw key or submit field", http.PostAsJsonAsync("text",
+        new { ticket = await Keyboard(), text = "abc", submit = true }), 400);
+    field = await Keyboard();
+    await Status("Unicode text", SendText(field, "hello مرحبا 👋"), 204);
+    await Status("never repeat insertion", SendText(field, "again"), 409);
+    Check("only one exact insertion", typed.SequenceEqual(["hello مرحبا 👋"]));
+    field = await Keyboard();
+    await LeftClick();
+    await Status("new click invalidates old offer", SendText(field, "late"), 409);
+    field = await Keyboard();
+    time.Advance(91);
+    await Status("expired keyboard", SendText(field, "late"), 409);
+    lease = (await http.GetFromJsonAsync<Receipt>("pad"))!;
+    field = await Keyboard();
+    clients.Allow(otherDigest, Access.Volume);
+    clients.Allow(otherDigest, Access.Power);
+    await Status("limiting access discards pending text", SendText(field, "late"), 409);
+    lease = (await http.GetFromJsonAsync<Receipt>("pad"))!;
+    inputs.Clear();
     using var press = await Pad("down", lease);
     press.EnsureSuccessStatusCode();
     await Status("no duplicate pointer press", Pad("down", lease), 409);

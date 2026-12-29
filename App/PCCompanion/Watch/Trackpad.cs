@@ -13,6 +13,7 @@ internal sealed class Trackpad : IDisposable
     private long _frameStart;
     private static readonly TimeSpan Frame = TimeSpan.FromMilliseconds(16);
     private static readonly TimeSpan InputLifetime = TimeSpan.FromMilliseconds(1200);
+    private readonly TextEntry? _text;
     private string? _owner;
     private string? _ticket;
     private long _last;
@@ -22,8 +23,9 @@ internal sealed class Trackpad : IDisposable
     private int _next = 1;
     private readonly Dictionary<int, PadEvent> _pending = new();
 
-    public Trackpad(TimeProvider clock, Func<string, int, int, bool> send)
+    public Trackpad(TimeProvider clock, Func<string, int, int, bool> send, TextEntry? text = null)
     {
+        _text = text;
         _clock = clock;
         _send = send;
         _frames = clock.CreateTimer(_ => Tick(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
@@ -90,6 +92,7 @@ internal sealed class Trackpad : IDisposable
 
     private void Release()
     {
+        _text?.Clear();
         if (_steps > 0) _frames.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         _dx = _dy = _steps = 0;
         if (_held) _held = !_send("up", 0, 0);
@@ -128,6 +131,7 @@ internal sealed class Trackpad : IDisposable
                     return (400, null);
                 // Optional motion pipelining. Receipts may arrive out of order.
                 // Each (ticket, sequence) is consumed once and clicks are barriers.
+                if (action != "keep") _text?.Clear();
                 if (sequence is int seq)
                 {
                     if (action != "move") return (400, null);
@@ -161,7 +165,7 @@ internal sealed class Trackpad : IDisposable
             _last = _clock.GetTimestamp();
             _ticket = Guid.NewGuid().ToString("N");
             _next = 1;
-            return (200, new(_ticket, MotionWindow));
+            return (200, new(_ticket, MotionWindow, input?.Action == "click" ? _text?.Click(client) : null));
         }
     }
 

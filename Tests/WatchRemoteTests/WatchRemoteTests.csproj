@@ -17,5 +17,6 @@
     <Compile Include="../../App/PCCompanion/Watch/VideoPlayer.cs" Link="VideoPlayer.cs" />
     <Compile Include="../../App/PCCompanion/Watch/Trackpad.cs" Link="Trackpad.cs" />
     <None Include="../../docs/watch-v1.json" Link="watch-v1.json" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../../App/PCCompanion/Watch/TextEntry.cs" Link="TextEntry.cs" />
   </ItemGroup>
 </Project>

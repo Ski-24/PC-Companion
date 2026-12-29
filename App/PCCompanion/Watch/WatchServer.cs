@@ -12,7 +12,7 @@ using System.Text.Json.Serialization;
 namespace PCCompanion.Watch;
 
 internal sealed class WatchServer(Pairings clients, AudioControl control, Func<IPAddress, bool> allowed,
-    ControlPanel? panel = null, Trackpad? pad = null)
+    ControlPanel? panel = null, Trackpad? pad = null, TextEntry? text = null)
 {
     public const int Port = 47832;
     private static readonly JsonSerializerOptions Json = new()
@@ -92,7 +92,7 @@ internal sealed class WatchServer(Pairings clients, AudioControl control, Func<I
                 return;
             }
             string path = request.Path.Value ?? "";
-            bool extra = panel != null && (post ? path is "/v1/control" or "/v1/power" or "/v1/pad" :
+            bool extra = panel != null && (post ? path is "/v1/control" or "/v1/power" or "/v1/pad" or "/v1/text" :
                 path is "/v1/controls" or "/v1/display" or "/v1/windows" or "/v1/settings" or "/v1/pad");
             if ((!extra && path != "/v1/audio") || (!post && request.Method != "GET"))
             {
@@ -118,11 +118,13 @@ internal sealed class WatchServer(Pairings clients, AudioControl control, Func<I
                 object? body;
                 if (path == "/v1/pad" && pad != null)
                     (code, body) = pad.Handle(client, post ? await Body<PadEvent>(request) : null, Valid);
+                else if (path == "/v1/text" && text != null)
+                    (code, body) = await text.Handle(client, await Body<TextRequest>(request), Valid);
                 else if (path == "/v1/power")
                     (code, body) = panel!.Power(client, await Body<PowerRequest>(request), Power);
                 else if (path == "/v1/control")
                     (code, body) = await panel!.Change(client, await Body<Selection>(request), Valid, Power());
-                else if (path != "/v1/pad")
+                else if (!post && path != "/v1/pad")
                     (code, body) = (200, await panel!.Read(client, path[4..], Power()));
                 else (code, body) = (404, null);
                 if (!Valid()) { response.StatusCode = 403; return; }

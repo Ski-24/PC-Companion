@@ -93,10 +93,23 @@ collapsible **Settings** — audio devices, theme, prayer location, method and d
   <img src="docs/screenshots/settings-detail.png" alt="Settings expanded" height="800">
 </p>
 
+## Text from your iPhone or Watch
+
+With Windows 1.0.44 and updated apps, open Playback and use the trackpad to
+click a supported text box, such as a web search field. Type on that device
+and tap **Send**. Windows checks that the same editable field is still focused.
+The user submits the search separately. Re-click if the field or selection changes.
+
+Only the device that clicked receives a short-lived typing offer. The PC sends
+no field contents. There is no clipboard or key injection fallback. Passwords,
+read-only fields, terminals and unsupported custom editors are excluded. This
+feature needs controls access and can be disabled by limiting that device to
+volume and mute in **Settings → Wireless**.
+
 ## Shared settings
 
 With Windows 1.0.43 and the updated Apple apps, tap the gear on iPhone or
-**Connected** on the Watch. Edit the three audio slots, theme, prayer location,
+the **Settings** gear on the Watch. Edit the three audio slots, theme, prayer location,
 method, clock, online times, Iqama sound and volume, or the display switches.
 The PC saves changes and sends the active colors and available choices back to
 each connected app. The display switches control which controls are shown.
@@ -118,7 +131,7 @@ devices keep their permissions after an upgrade.
 
 Use **Switch output** below the current speaker name and tap the display name to choose a monitor. To adjust YouTube volume, click the player on your PC or tap it with the trackpad. Playback ± changes only the focused player. The first page retains Windows master volume. Left and right seek ten seconds where supported. On **Prayer**, enable **Iqama alerts** to schedule reminders from the PC prayer times. The Windows Prayer card and Iqama sound must be enabled. Open the Watch app daily to refresh times. Power has its own page.
 
-Install PC Companion 1.0.43 or newer on Windows. The watch-only app is built separately in Xcode from the Watch folder.
+Install PC Companion 1.0.44 or newer on Windows. The watch-only app is built separately in Xcode from the Watch folder.
 See the [setup and hardware test guide](docs/APPLE_WATCH_HANDOFF.md) and
 [protocol, reuse decisions and test commands](docs/APPLE_WATCH_CHECKS.md).
 
