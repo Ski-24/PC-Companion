@@ -13,7 +13,7 @@ import Foundation
     private var panelTicket = ""
     private var challenge: String?
     private var padTicket = ""
-    var motionWindow = 3
+    var motionWindow = 4
     var videoFocused = true
     private(set) var videoLevel = 50
     var padDelay = 35

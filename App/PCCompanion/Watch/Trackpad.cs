@@ -18,7 +18,7 @@ internal sealed class Trackpad : IDisposable
     private long _last;
     private bool _held;
     private bool _stopped;
-    private const int MotionWindow = 3;
+    private const int MotionWindow = 4;
     private int _next = 1;
     private readonly Dictionary<int, PadEvent> _pending = new();
 

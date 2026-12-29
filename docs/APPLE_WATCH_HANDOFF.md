@@ -1,4 +1,4 @@
-# PC Companion 1.0.41 and Apple Watch 1.4 (7)
+# PC Companion 1.0.41 and Apple Watch 1.4 (8)
 
 Download [PCCompanion-Setup-1.0.41.exe](https://github.com/Ski-24/PC-Companion/releases/download/v1.0.41/PCCompanion-Setup-1.0.41.exe) on Windows. Exit the old tray app and run Setup under the same Windows user. For an existing pairing choose **Apple Watch** in the tray, select the Watch and choose **Allow controls and trackpad**. New pairings start with volume and mute. Watch installation uses the separate [Xcode project](../Watch/PCCompanion.xcodeproj).
 

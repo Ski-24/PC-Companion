@@ -316,19 +316,19 @@ try
     var positions = new List<int>();
     using var reordered = new Trackpad(time, (action, x, y) => { positions.Add(x); return true; });
     var (_, opening) = reordered.Handle("watch", null, () => true);
-    Check("bounded motion pipeline advertised", opening!.MotionWindow == 3);
+    Check("bounded motion pipeline advertised", opening!.MotionWindow == 4);
     int Send(int n) => reordered.Handle("watch", new(opening.Ticket, "move", n, 0, n), () => true).Item1;
-    Check("out-of-order moves wait for the gap", Send(3) == 200 && Send(2) == 200 && positions.Count == 0);
-    Check("reject duplicate, oversize window and click past a gap", Send(2) == 409 && Send(4) == 409 &&
+    Check("out-of-order moves wait for the gap", Send(4) == 200 && Send(3) == 200 && Send(2) == 200 && positions.Count == 0);
+    Check("reject duplicate, oversize window and click past a gap", Send(2) == 409 && Send(5) == 409 &&
         reordered.Handle("watch", new(opening.Ticket, "click"), () => true).Item1 == 409);
-    Check("all distance delivered in order", Send(1) == 200 && positions.SequenceEqual([1, 2, 3]));
+    Check("all distance delivered in order", Send(1) == 200 && positions.SequenceEqual([1, 2, 3, 4]));
     Check("old motion cannot replay", Send(1) == 409);
-    Check("barrier consumes the old ticket", reordered.Handle("watch", new(opening.Ticket, "click"), () => true).Item1 == 200 && Send(4) == 409);
+    Check("barrier consumes the old ticket", reordered.Handle("watch", new(opening.Ticket, "click"), () => true).Item1 == 200 && Send(5) == 409);
     var (_, interrupted) = reordered.Handle("watch", null, () => true);
     reordered.Handle("watch", new(interrupted!.Ticket, "move", 9, 0, 2), () => true);
     time.Advance(2);
     Check("missing moves expire without replay", reordered.Handle("watch", new(interrupted.Ticket, "move", 7, 0, 1), () => true).Item1 == 409 &&
-        positions.SequenceEqual([1, 2, 3, 0]));
+        positions.SequenceEqual([1, 2, 3, 4, 0]));
     var traces = new List<(string Action, int X, int Y)>();
     using var smooth = new Trackpad(time, (a,x,y) => { traces.Add((a,x,y)); return true; });
     var ticket = smooth.Handle("watch", null, () => true).Item2!.Ticket;

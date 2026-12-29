@@ -118,7 +118,7 @@ final class ControlTests: XCTestCase {
     }
 
     @MainActor func testMotionPipelineAndLegacyFallback() async throws {
-        for depth in [1, 3] {
+        for depth in [1, 3, 4] {
             let pc = SimulatedPC(), client = PadClient()
             pc.motionWindow = depth
             pc.padDelay = 122

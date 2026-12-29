@@ -42,7 +42,7 @@
   "adjust": { "ticket": "33333333333333333333333333333333", "id": "brightness", "target": "monitor-a", "value": 42 },
   "monitorChoice": { "id": "display.1", "label": "Second display", "on": false, "target": "monitor-b" },
   "chooseMonitor": { "ticket": "33333333333333333333333333333333", "id": "display.1", "target": "monitor-b" },
-  "pad": { "ticket": "44444444444444444444444444444444", "motionWindow": 3 },
+  "pad": { "ticket": "44444444444444444444444444444444", "motionWindow": 4 },
   "sequencedMove": { "ticket": "44444444444444444444444444444444", "action": "move", "x": 3, "y": -2, "sequence": 1 },
   "move": { "ticket": "44444444444444444444444444444444", "action": "move", "x": 4, "y": -2 },
   "receipt": { "ticket": "55555555555555555555555555555555" },

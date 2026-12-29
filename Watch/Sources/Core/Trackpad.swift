@@ -115,7 +115,7 @@ struct MotionQueue {
     private func accept(_ receipt: Receipt) {
         ticket = receipt.ticket
         next = 1
-        window = min(3, max(1, receipt.motionWindow ?? 1))
+        window = min(4, max(1, receipt.motionWindow ?? 1))
     }
 
     private func pump() {
@@ -126,7 +126,7 @@ struct MotionQueue {
         while window > 1 && queue.startsWithMove {
             if let oldest = motion.keys.min(), next - oldest >= window { return }
             // Coalesce touch samples between sends instead of filling all
-            // three slots at once, then waiting for a burst of responses.
+            // slots at once, then waiting for a burst of responses.
             if cadence != nil { return }
             if nextMove > .now {
                 let due = nextMove
