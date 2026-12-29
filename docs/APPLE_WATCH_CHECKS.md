@@ -1,0 +1,133 @@
+# Watch remote engineering notes
+
+## Existing control paths
+
+- Key — `StreamDeckPlugin/src/plugin.ts` registers `SwitchAudio` from `actions.ts`. `CommandAction.onKeyDown` starts the EXE with `--switch-audio`. A second instance in `App.xaml.cs` uses `ParseCommand` and `SendCommand` over current-user-only `PCCompanion_CmdPipe`. The owner dispatches to `PopupWindow.HandleCommand`, then `DoSwitchAudio`, the same method used by the tray. `AudioManager.SwitchToNext` uses `AudioCycle` candidate selection, Windows policy and default verification. `RefreshState` → `WriteStatusJson` writes the audio label and slot. The plugin watches and polls that file.
+- Dial — `DialBrightness` uses `BrightnessDialAction.onDialRotate` and the HDR and brightness fields. It coalesces absolute `--set-brightness=<value>|<displayId>` launches through the same pipe. The popup checks the display, queues `ApplyBrightnessValue`, calls `BrightnessService.Set` on a worker and updates `displayBrightness` through `WriteSliderStatusJson`. The dial listens for updates.
+- Watch — only the owning tray creates `WatchRemote`. When enabled, NAudio default-output callbacks invalidate old grants and refresh existing tray/key feedback. The Watch reads current master level and mute directly through the same NAudio 2.2.1 multimedia render endpoint. The existing key and tray show the output, with no new volume UI on either. No command, pipe, plugin, installer, version or updater changes are needed.
+
+## Wire and trust
+
+The Watch uses foreground [URLSession HTTPS per TN3135](https://developer.apple.com/documentation/technotes/tn3135-low-level-networking-on-watchos), ephemeral sessions, no redirects, and a 1.5 s active refresh. Manual canonical RFC 1918 IPv4 only. The tray selects one Windows Private adapter/profile, rechecks it every 3 s, fails closed on stale verification and checks each peer against its subnet. [Kestrel](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/servers/kestrel/endpoints?view=aspnetcore-8.0) runs inside the process using the .NET 8 ASP.NET Core framework reference. No extra Windows service. The existing self-contained deployment includes the framework.
+
+1. The first URLSession challenge **always cancels**. Compare the first 24 uppercase hex characters of SHA-256 over the PC's [PKCS #1 public key](https://developer.apple.com/documentation/security/seckeycopyexternalrepresentation(_:_:)) on both screens. After manual verification the full 256-bit pin must match. [Server trust evaluation](https://developer.apple.com/documentation/foundation/performing-manual-server-trust-authentication) anchors only that matching leaf, checks dates and the stable TLS service name `pc-companion.local`, and requires TLS 1.2 or newer. This name is never browsed or resolved. Renewed 90-day leaves retain the key. The early five-year certificate failed Apple's validity check. Schannel uses a user key container to avoid [ephemeral-key handshake failures](https://learn.microsoft.com/en-us/dotnet/core/extensions/sslstream-troubleshooting).
+2. The Watch generates a random 32-byte token represented as uppercase hex. `POST /v1/pair` sends only the uppercase SHA-256 digest of the ASCII token. One pending request in a two-minute PC-opened window. Compare the first eight digest characters before local approval. The Watch polls audio for approval. The PC keeps digests and its RSA private key in a [current-user DPAPI](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.protecteddata) file. The Watch keeps the token, pin and address in unlocked, device-only Keychain storage. Neither bearer token nor key belongs in logs or examples.
+3. See [the shared fixtures](watch-v1.json). Send JSON, up to 2048 bytes. GET returns the active endpoint and current state. A write must use the latest ticket for this credential and output within six seconds. The server serializes, rechecks authorization, validates the endpoint generation and observed state, and sets only that captured device. A successful write invalidates outstanding grants and returns actual readback. No automatic mutation retries. Restart loses all grants. HTTP 202 means pending, 400 malformed, 401 unpaired/revoked, 403 pairing closed or network denied, 409 stale, 503 unavailable. The Watch drops pending changes on conflict, loss of focus or disconnect.
+
+## Orbit review
+
+Inspected [8be9d105f163b1264ac11e28de84f81d81c0f786](https://github.com/AceDimi2005/Orbit/tree/8be9d105f163b1264ac11e28de84f81d81c0f786), including [LICENSE](https://github.com/AceDimi2005/Orbit/blob/8be9d105f163b1264ac11e28de84f81d81c0f786/LICENSE) and [THIRD_PARTY_NOTICES.md](https://github.com/AceDimi2005/Orbit/blob/8be9d105f163b1264ac11e28de84f81d81c0f786/THIRD_PARTY_NOTICES.md). The distribution is GPLv3 with an App Store exception and describes MIT availability for original files. These five files are in Orbit's own source and test folders with no separate attribution headers. No upstream code or assets imported or adapted. Scenarios were independently implemented against this protocol. No Orbit dependencies or additional redistribution notices.
+
+| File under Orbit-iOS | Imports and decision |
+|---|---|
+| Orbit/VolumeCommandQueue.swift | Foundation. Scalar-only, no endpoint binding. The upstream test passed. An extra probe enqueued 20 on A, queued 24 during the send, then changed the live target to B before flush. It delivered A20 then B24. Cancel is caller-driven. Use our own ticket-bound worker. |
+| Tests/VolumeCommandQueueTests.swift | Foundation. Cover burst replacement, bounds, cancellation and serialization in XCTest, adding reversals and state conflicts. |
+| Shared/OrbitWatchHTTPClient.swift | Foundation, CryptoKit, Security. Retain the ideas of immutable targets, pin checks and redirect rejection. Independent enrollment and request types. |
+| Shared/OrbitCursorPipeline.swift | Foundation. Motion coalescing and control ordering are candidates for later evaluation. No cursor code in milestone 1. |
+| Tests/OrbitCursorPipelineTests.swift | Foundation. Delayed completion informed the late-reply scenario. Reserve motion totals, ordered clicks and release-on-overflow tests for milestone 3. |
+
+## Reproduce on this Mac
+
+macOS 26.6.2 arm64, Xcode 27.3 (27C47), Swift 6.4.4, watchOS SDK and runtime 27.3, Node 26.12.1. PowerShell and dotnet were absent from PATH. Installed Microsoft's SDK 8.0.428 into temporary storage for this run. Use an installed .NET 8 SDK if the temporary directory is gone. Run from the repo root.
+
+```bash
+sw_vers
+xcodebuild -version
+xcodebuild -showsdks
+xcrun simctl list devices available
+xcrun devicectl list devices
+security find-identity -p codesigning -v
+export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+if [ -x /tmp/pcc-watch/dotnet/dotnet ]; then
+  export DOTNET_ROOT=/tmp/pcc-watch/dotnet
+  export PATH="$DOTNET_ROOT:$PATH"
+fi
+for t in AudioCycle MoveAll PrayerAlarm Settings WatchRemote; do
+  dotnet run --project Tests/${t}Tests -c Release || exit 1
+done
+dotnet build Tests/UpdateServiceTests -c Release -p:EnableWindowsTargeting=true
+dotnet exec --runtimeconfig Tests/AudioCycleTests/bin/Release/net8.0/AudioCycleTests.runtimeconfig.json Tests/UpdateServiceTests/bin/Release/net8.0-windows/UpdateServiceTests.dll
+dotnet build Tests/UpdatePopupTests -c Release -p:EnableWindowsTargeting=true
+dotnet build App/PCCompanion -c Debug -r win-x64 -p:EnableWindowsTargeting=true
+dotnet build App/PCCompanion -c Release -r win-x64 -p:EnableWindowsTargeting=true --self-contained
+(cd StreamDeckPlugin && npm ci --no-audit --no-fund && npm run build)
+Watch/test-https.sh
+```
+
+Baseline passed 17 audio, 22 window, 14 prayer and 11 settings cases. Final settings passed 15, other counts unchanged. New host passed 50. Direct updater run required WindowsDesktop (NETSDK1100 before enabling targeting). Its 14 offline cases passed with the portable runtime configuration above. UpdatePopup only cross-built. Both Windows app configurations built with zero warnings and errors. Plugin built with existing Zod Rollup warnings. The shell harness runs nine Swift cases plus one pinned loopback integration case against temporary fake audio. All ten passed. Standalone `swift test --package-path Watch` skips interop without the harness.
+
+```bash
+id=00455246-5508-41D7-AED3-B6A74A17DF62
+dd=/tmp/pcc-watch/Derived
+project=Watch/PCCompanion.xcodeproj
+xcodebuild -project "$project" -scheme PCCompanion -derivedDataPath "$dd" -showdestinations
+xcodebuild -project "$project" -scheme PCCompanion -derivedDataPath "$dd" -configuration Debug -destination "platform=watchOS Simulator,id=$id" build
+xcodebuild -project "$project" -scheme PCCompanion -derivedDataPath "$dd" -configuration Release -destination 'generic/platform=watchOS' CODE_SIGNING_ALLOWED=NO build
+# If shut down, first run xcrun simctl boot "$id"
+xcrun simctl install "$id" "$dd/Build/Products/Debug-watchsimulator/PCCompanion.app"
+xcrun simctl launch --terminate-running-process "$id" com.ski24.pccompanion.watchkitapp --fake-pc
+# After the main screen appears
+xcrun simctl io "$id" screenshot "/tmp/pcc-watch/$id.png"
+```
+
+Both builds passed with App Intents metadata skipped. Also installed and launched on `D0637068-DA6C-4FD0-9AD5-5220796C7095`. On the 46 mm simulation tapped Mute and scrolled the Crown in Device Hub. Readback changed from 42 to 40 and stayed muted. Tap Simulated PC for swap and interruption controls. The fake requires a Debug simulator launch argument and is absent from the device binary. At the time of the simulator checks no physical device was listed. See [handoff](APPLE_WATCH_HANDOFF.md) for remaining checks.
+
+## Follow-up with Xcode signed in
+
+Xcode found one paid team on this Mac. The ignored `Watch/Local.xcconfig` sets `DEVELOPMENT_TEAM[sdk=watchos*]` locally. The simulator still builds without a team. These commands produced development-signed Debug and Release builds. Both passed strict signature verification. The embedded profiles covered the application identifier and matched the signing team. Neither build was distributed.
+
+```bash
+for config in Debug Release; do
+  xcodebuild -project Watch/PCCompanion.xcodeproj -scheme PCCompanion \
+    -derivedDataPath /tmp/pcc-watch/Signed -configuration "$config" \
+    -destination 'generic/platform=watchOS' -allowProvisioningUpdates build
+  codesign --verify --deep --strict --verbose=2 "/tmp/pcc-watch/Signed/Build/Products/$config-watchos/PCCompanion.app"
+done
+xcrun devicectl list devices --hide-headers --hide-default-columns --columns State Model Fidelity
+Watch/test-https.sh --simulator D0637068-DA6C-4FD0-9AD5-5220796C7095
+```
+
+The original ten tests also passed in a temporary SwiftPM watchOS simulator run. An extra unhosted Keychain probe returned OSStatus -34018 (missing app entitlement). The simulator command above runs a disposable app with its own identifier, using the production Keychain and HTTPS code. It verifies the fake server pin, enrolls once, writes 39% and mute, launches a second process, restores the pairing and writes 38% and unmute. Both confirmations passed. This tests simulator app storage and loopback HTTPS only. The booted simulator ID may differ on another Mac.
+
+## Physical Watch installation
+
+On 2026-12-29 Device Hub rejected a setup code and then reported a cancellation. A fresh wireless pairing succeeded. Xcode reported watchOS 27.0, paired, connected and Developer Mode enabled. The generic build's profile did not cover the newly paired Watch. Built from `12c010a` with automatic device registration and checked that the new development profile covered the Watch. The profile expires 2027-12-29. No personal device identifiers or signing materials are needed in the repository.
+
+For a repeat deployment, set `WATCH_UDID` to the physical watchOS destination ID and `WATCH_ID` to the same Watch's CoreDevice identifier from the two listing commands. Only register a Watch you own on the selected team.
+
+```bash
+xcodebuild -project Watch/PCCompanion.xcodeproj -scheme PCCompanion -derivedDataPath /tmp/pcc-watch/Signed -showdestinations
+xcrun devicectl list devices --json-output -
+app=/tmp/pcc-watch/Signed/Build/Products/Release-watchos/PCCompanion.app
+xcodebuild -project Watch/PCCompanion.xcodeproj -scheme PCCompanion -derivedDataPath /tmp/pcc-watch/Signed \
+  -configuration Release -destination "platform=watchOS,id=${WATCH_UDID:?}" \
+  -allowProvisioningUpdates -allowProvisioningDeviceRegistration build
+codesign --verify --deep --strict --verbose=2 "$app"
+xcrun devicectl device install app --device "${WATCH_ID:?}" "$app" --timeout 90
+xcrun devicectl device process launch --device "$WATCH_ID" com.ski24.pccompanion.watchkitapp --timeout 30
+xcrun devicectl device info processes --device "$WATCH_ID" --search PCCompanion --timeout 25
+xcrun devicectl device info apps --device "$WATCH_ID" --bundle-id com.ski24.pccompanion.watchkitapp --timeout 25
+```
+
+Build and signature checks passed. Xcode warned about missing precompiled module caches after temporary disk cleanup and skipped unused App Intents metadata. Installation and launch succeeded without a simulator flag. CoreDevice confirmed PC Companion 1.0 (1) and a running process. See the [handoff](APPLE_WATCH_HANDOFF.md) for the latest hardware results. The temporary .NET SDK was removed to free disk space. To repeat the host checks with an installed .NET 8 SDK, skip the temporary DOTNET_ROOT and PATH overrides.
+
+## USB test build for Windows x64
+
+Built the tray from a clean checkout of `a1378b6240467ed094ab7c2b036c0a83b432d737` with the repo's standalone Release flags and Windows targeting on macOS. The destination is a new local folder. No installer, signing service, release or upload is involved. Keep the EXE and all six native DLLs together, omit the debug PDB as the installer does, and include the repo license.
+
+```bash
+dotnet publish App/PCCompanion/PCCompanion.csproj -r win-x64 -c Release --self-contained \
+  -p:PublishSingleFile=true -p:EnableWindowsTargeting=true -o "$STAGE/Windows-x64"
+file "$STAGE/Windows-x64/PCCompanion.exe"
+shasum -a 256 "$STAGE/Windows-x64/PCCompanion.exe"
+```
+
+Set `STAGE` to a fresh absolute staging directory before running these commands. This copy's EXE SHA-256 is `ac32e8b5b6268bd9af0fe2110fba3425eaea8d08a21c2e0ca296e3bc17dacbd2`. Rebuilding can change the hash. The published runtime configuration includes .NET, Windows Desktop and ASP.NET Core 8.0.34. All seven binaries have x86-64 PE headers. The owner subsequently launched this build on Windows.
+
+Re-ran the Mac tests above with temporary .NET 8.0.428. Debug cross-build and local Release packaging succeeded. The previous 50 host checks passed before changes. A new simulated default-output switch away and back during write confirmation initially returned HTTP 200. The server now requires the same output generation on readback, returns 409 and invalidates the ticket. Final results were 55 host checks, 10 Swift tests including real loopback HTTPS, 68 existing regression cases and 14 offline updater tests passed. UpdatePopup cross-built only. The Watch binary and protocol are unchanged.
+
+## Windows network follow-up
+
+On the original USB build the user reported that Enable remote was disabled while the home network was Public. The user subsequently confirmed that the physical Watch connected to the PC and that the Crown volume and mute state matched Windows Sound. The user did not supply numeric before and after values. The Mac follow-up at `b8a3b92` distinguishes a Public profile, a missing usable IPv4 address and a Windows query failure. It still requires a single matching Private profile. The USB was disconnected during this build. Keep the working build for the hardware checks.
+
+Re-ran `dotnet run --project Tests/WatchRemoteTests -c Release` (55 before changes, 65 after, including ten simulated adapter/profile checks) and `Watch/test-https.sh` (10 passed). The Debug build above and the same standalone Release command with `-o publish/Watch-M1-b8a3b92/Windows-x64` succeeded. Windows profile enumeration and the new messages require a real Windows test. If needed, transfer the entire new Windows-x64 folder to a fresh location, exit the previous tray and run the new EXE. Any scoped firewall rule must target the new executable.

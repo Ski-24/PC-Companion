@@ -1,0 +1,20 @@
+{
+  "pair": { "digest": "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF" },
+  "state": {
+    "outputId": "example-endpoint",
+    "name": "Desk audio",
+    "volume": 42,
+    "muted": false,
+    "ticket": "1234567890abcdef1234567890abcdef"
+  },
+  "turn": {
+    "outputId": "example-endpoint",
+    "ticket": "1234567890abcdef1234567890abcdef",
+    "volume": 43
+  },
+  "tap": {
+    "outputId": "example-endpoint",
+    "ticket": "1234567890abcdef1234567890abcdef",
+    "muted": true
+  }
+}

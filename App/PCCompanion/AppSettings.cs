@@ -61,6 +61,27 @@ class MorningModeConfig
 
 class AppSettings
 {
+    // Empty on fresh installs, old settings and reset. No credentials here.
+    public string WatchNetwork { get; set; } = "";
+
+    public static void SetWatchNetwork(string network)
+    {
+        lock (_gate)
+        {
+            var settings = Current;
+            if (settings._readOnly) throw new IOException("Cannot save Watch settings.");
+            string previous = settings.WatchNetwork;
+            settings.WatchNetwork = network;
+            try
+            {
+                settings.WriteAtomic();
+                // A late scene save must not undo an explicit disable.
+                settings._loadedGeneration = ++_generation;
+            }
+            catch { settings.WatchNetwork = previous; throw; }
+        }
+    }
+
     public string Device1Id    { get; set; } = "";
     public string Device1Label { get; set; } = "Device 1";
     public string Device2Id    { get; set; } = "";

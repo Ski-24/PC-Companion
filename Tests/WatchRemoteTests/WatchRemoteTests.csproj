@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Compile Include="../../App/PCCompanion/AudioCycle.cs" Link="AudioCycle.cs" />
+    <Compile Include="../../App/PCCompanion/Watch/AudioControl.cs" Link="AudioControl.cs" />
+    <Compile Include="../../App/PCCompanion/Watch/LocalNetwork.cs" Link="LocalNetwork.cs" />
+    <Compile Include="../../App/PCCompanion/Watch/NetworkScan.cs" Link="NetworkScan.cs" />
+    <Compile Include="../../App/PCCompanion/Watch/Pairings.cs" Link="Pairings.cs" />
+    <Compile Include="../../App/PCCompanion/Watch/WatchServer.cs" Link="WatchServer.cs" />
+    <None Include="../../docs/watch-v1.json" Link="watch-v1.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

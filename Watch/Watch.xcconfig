@@ -1,0 +1,17 @@
+SDKROOT = watchos
+SUPPORTED_PLATFORMS = watchos watchsimulator
+WATCHOS_DEPLOYMENT_TARGET = 10.0
+TARGETED_DEVICE_FAMILY = 4
+SWIFT_VERSION = 5.0
+CODE_SIGN_STYLE = Automatic
+PRODUCT_BUNDLE_IDENTIFIER = com.ski24.pccompanion.watchkitapp
+PRODUCT_NAME = $(TARGET_NAME)
+CURRENT_PROJECT_VERSION = 1
+MARKETING_VERSION = 1.0
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_KEY_CFBundleDisplayName = PC Companion
+INFOPLIST_KEY_WKWatchOnly = YES
+INFOPLIST_KEY_NSLocalNetworkUsageDescription = Connect to the paired PC on your home network for volume and mute.
+#include? "Local.xcconfig"
+ALWAYS_SEARCH_USER_PATHS = NO
+ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon

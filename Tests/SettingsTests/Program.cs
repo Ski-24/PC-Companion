@@ -12,6 +12,8 @@ string file = Path.Combine(AppPaths.Config, "settings.json");
 try
 {
     var before = AppSettings.Current;
+    Check("Watch remote defaults off", before.WatchNetwork == "");
+    AppSettings.SetWatchNetwork("test adapter");
     before.Theme = "Purple";
     before.Device1Id = "old headphones";
     before.Prayer.City = "Old city";
@@ -20,6 +22,7 @@ try
     before.Save();
     AppSettings.Invalidate();
     var loaded = AppSettings.Current;
+    Check("Watch opt-in persists", loaded.WatchNetwork == "test adapter");
     Check("normal settings survive reload", loaded.Prayer.City == "Old city" &&
         loaded.Prayer.PlayIqamaSound && !loaded.Cards.Single(c => c.Id == "Prayer").Visible);
 
@@ -32,10 +35,17 @@ try
     AppSettings.Invalidate();
     Check("current audio repair persists", AppSettings.Current.Device2Id == "new headphones");
 
+    AppSettings.SetWatchNetwork("");
+    loaded.Save();
+    AppSettings.Invalidate();
+    Check("late saves cannot re-enable remote", AppSettings.Current.WatchNetwork == "");
+    AppSettings.SetWatchNetwork("test adapter");
+
     int resets = 0;
     AppSettings? observed = null;
     AppSettings.ResetCompleted += () => { resets++; observed = AppSettings.Current; };
     AppSettings.Reset();
+    Check("reset disables Watch remote", AppSettings.Current.WatchNetwork == "");
     Check("reset callback sees fresh prayer and theme settings",
         resets == 1 && observed == AppSettings.Current && observed.Theme == "Ocean" &&
         observed.Prayer.City == "Doha" && !observed.Prayer.PlayIqamaSound);

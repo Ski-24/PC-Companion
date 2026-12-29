@@ -135,12 +135,16 @@ static class AudioManager
 
     private static string Trunc(string s) => s.Length > 36 ? s[..36] : s;
 
+    internal static MMDevice OpenDefaultOutput(MMDeviceEnumerator devices) =>
+        devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+
     public static string GetCurrentDefaultId()
     {
         try
         {
             using var e = new MMDeviceEnumerator();
-            return e.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia).ID;
+            using var output = OpenDefaultOutput(e);
+            return output.ID;
         }
         catch (Exception ex)
         {
@@ -156,7 +160,7 @@ static class AudioManager
         try
         {
             using var e = new MMDeviceEnumerator();
-            var d = e.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            using var d = OpenDefaultOutput(e);
             return (d.ID, d.FriendlyName);
         }
         catch (Exception ex)

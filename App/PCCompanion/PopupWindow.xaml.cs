@@ -719,6 +719,12 @@ public partial class PopupWindow : Window
         finally { _actionInProgress = false; }
     }
 
+    internal void OnDefaultOutputChanged()
+    {
+        // Tray and Stream Deck switches already refresh status when they finish.
+        if (!_audioSwitchInProgress) RefreshState();
+    }
+
     private async Task DoSwitchAudio()
     {
         if (_audioSwitchInProgress)
