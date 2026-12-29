@@ -45,6 +45,9 @@ class PrayerTimesModule : IDisposable
     public void ResetAlarmClock() =>
         _lastCheck = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, _tz);
 
+    public IEnumerable<(string Name, long At)> UpcomingIqamas() =>
+        PrayerAlarm.Upcoming(DateTimeOffset.UtcNow, _tz, _today, _tomorrow);
+
     public async Task InitializeAsync()
     {
         try  { await LoadAsync(); }

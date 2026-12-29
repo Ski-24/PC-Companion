@@ -26,6 +26,7 @@
     ],
     "prayer": "Example prayer",
     "countdown": "12 min",
+    "iqama": { "enabled": true, "times": [{ "name": "Fajr", "at": 1800000000 }] },
     "ticket": "22222222222222222222222222222222"
   },
   "cycle": { "ticket": "22222222222222222222222222222222", "id": "cycle" },
@@ -37,7 +38,10 @@
     "ticket": "33333333333333333333333333333333"
   },
   "adjust": { "ticket": "33333333333333333333333333333333", "id": "brightness", "target": "monitor-a", "value": 42 },
-  "pad": { "ticket": "44444444444444444444444444444444" },
+  "monitorChoice": { "id": "display.1", "label": "Second display", "on": false, "target": "monitor-b" },
+  "chooseMonitor": { "ticket": "33333333333333333333333333333333", "id": "display.1", "target": "monitor-b" },
+  "pad": { "ticket": "44444444444444444444444444444444", "motionWindow": 3 },
+  "sequencedMove": { "ticket": "44444444444444444444444444444444", "action": "move", "x": 3, "y": -2, "sequence": 1 },
   "move": { "ticket": "44444444444444444444444444444444", "action": "move", "x": 4, "y": -2 },
   "receipt": { "ticket": "55555555555555555555555555555555" },
   "close": { "ticket": "55555555555555555555555555555555", "action": "close", "x": 0, "y": 0 }

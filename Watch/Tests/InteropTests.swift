@@ -37,6 +37,8 @@ final class InteropTests: XCTestCase {
         XCTAssertTrue(final.muted)
         XCTAssertEqual(final.volume, 39)
         let panel = try await client.panel("display")
+        XCTAssertEqual(panel.iqama?.times.first?.name, "Fajr")
+        XCTAssertEqual(panel.item("display.1")?.target, "other")
         let brightness = try XCTUnwrap(panel.item("brightness"))
         let edited = try await client.change(Selection(ticket: panel.ticket, id: brightness.id,
                                                         target: brightness.target, value: 25))

@@ -12,7 +12,28 @@ struct Panel: Codable, Sendable {
     var items: [Choice]
     var display, prayer, countdown: String?
     var ticket: String
+    var iqama: IqamaPlan?
     func item(_ id: String) -> Choice? { items.first { $0.id == id } }
+}
+
+struct IqamaPlan: Codable, Equatable, Sendable {
+    struct Alert: Codable, Equatable, Sendable {
+        let name: String
+        let at: Int64
+        var id: String { "iqama.\(at)" }
+    }
+    let enabled: Bool
+    let times: [Alert]
+
+    func upcoming(now: Date) -> [Alert] {
+        guard enabled else { return [] }
+        var seen = Set<Int64>()
+        let start = Int64(now.timeIntervalSince1970)
+        return Array(times.sorted { $0.at < $1.at }.filter {
+            $0.at > start && $0.at <= start + 50 * 3600 && !$0.name.isEmpty &&
+                $0.name.count <= 80 && seen.insert($0.at).inserted
+        }.prefix(16))
+    }
 }
 
 struct Selection: Codable {
@@ -21,7 +42,10 @@ struct Selection: Codable {
     let value: Int?
 }
 
-struct Receipt: Codable { let ticket: String }
+struct Receipt: Codable {
+    let ticket: String
+    var motionWindow: Int?
+}
 struct PowerRequest: Codable { let action, ticket: String }
 
 enum PanelError: LocalizedError {
@@ -65,6 +89,7 @@ extension ControlLink {
     private(set) var preview: Int?
     private(set) var arm: String?
     private(set) var sent = false
+    private(set) var accessLost = false
     @ObservationIgnored private var link: ControlLink?
     @ObservationIgnored private var route = ""
     @ObservationIgnored private var work: Task<Void,Never>?
@@ -115,6 +140,7 @@ extension ControlLink {
             selected = nil
             resetInput()
         }
+        accessLost = false
         panel = next
         error = nil
         received = .now
@@ -181,6 +207,9 @@ extension ControlLink {
         work = nil
         panel = nil
         arm = nil
+        if (problem as? RemoteError) == .revoked || (problem as? PanelError) == .permission {
+            accessLost = true
+        }
         error = problem.localizedDescription
     }
 

@@ -9,56 +9,6 @@ class CardConfig
     public bool   Visible { get; set; } = true;
 }
 
-// Snapshot of the display/audio/gopher state taken right before a scene (Couch /
-// Morning) is applied, so toggling the scene off can restore exactly what was there.
-class SceneSnapshot
-{
-    public string DisplayId { get; set; } = "";
-    public bool   GopherWasRunning { get; set; }
-    public bool   HdrWasOn         { get; set; }
-    public bool   AutoHdrWasOn     { get; set; }
-    public int    PrevBrightness   { get; set; } = -1;   // -1 = unknown / not captured
-    public string PrevAudioId      { get; set; } = "";
-}
-
-class CouchModeConfig
-{
-    // Per-action enable switches
-    public bool ToggleGopher         { get; set; } = true;   // turn Gopher360 ON
-    public bool ToggleHdr            { get; set; } = true;   // turn HDR OFF
-    public bool SetBrightness        { get; set; } = true;   // dim to TargetBrightness
-    public bool SwitchAudio          { get; set; } = true;   // switch to TargetAudio*
-    public bool SaveStateBeforeApply { get; set; } = true;   // snapshot before applying (needed for restore)
-
-    public int    TargetBrightness   { get; set; } = 20;
-    public string TargetAudioId      { get; set; } = "";
-    public string TargetAudioLabel   { get; set; } = "";
-
-    public bool Configured { get; set; }                    // user has set this mode up in Settings
-    public bool          Active { get; set; }               // currently in Couch Mode
-    public SceneSnapshot? Saved { get; set; }               // state to restore on exit
-}
-
-// Morning Mode — the wake-up counterpart to Couch Mode. Same toggle/restore model,
-// but drives the opposite targets: Gopher OFF, HDR ON, Auto HDR ON, audio → target.
-// Brightness is intentionally not managed (DDC brightness can't be written while HDR
-// is on, which is exactly the state Morning leaves the display in).
-class MorningModeConfig
-{
-    public bool ManageGopher         { get; set; } = true;   // turn Gopher360 OFF
-    public bool ManageHdr            { get; set; } = true;   // turn HDR ON
-    public bool ManageAutoHdr        { get; set; } = true;   // turn Auto HDR ON
-    public bool SwitchAudio          { get; set; } = true;   // switch to TargetAudio*
-    public bool SaveStateBeforeApply { get; set; } = true;   // snapshot before applying (needed for restore)
-
-    public string TargetAudioId      { get; set; } = "";
-    public string TargetAudioLabel   { get; set; } = "";
-
-    public bool Configured { get; set; }                    // user has set this mode up in Settings
-    public bool          Active { get; set; }               // currently in Morning Mode
-    public SceneSnapshot? Saved { get; set; }               // state to restore on exit
-}
-
 class AppSettings
 {
     // Empty on fresh installs, old settings and reset. No credentials here.
@@ -75,7 +25,7 @@ class AppSettings
             try
             {
                 settings.WriteAtomic();
-                // A late scene save must not undo an explicit disable.
+                // Older settings snapshots must not undo an explicit disable.
                 settings._loadedGeneration = ++_generation;
             }
             catch { settings.WatchNetwork = previous; throw; }
@@ -109,8 +59,9 @@ class AppSettings
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool DualSenseTouchpadEnabled { get; set; }
     public PrayerConfig Prayer            { get; set; } = new();
-    public CouchModeConfig Couch          { get; set; } = new();
-    public MorningModeConfig Morning      { get; set; } = new();
+    // Preserve retired settings for rollback without loading or running their actions.
+    [System.Text.Json.Serialization.JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtraSettings { get; set; }
 
     // Schema version for one-time settings migrations (see Migrate()). Files written before
     // this existed deserialize to 0, which triggers whatever migrations they haven't had.
@@ -176,7 +127,7 @@ class AppSettings
             using var doc = JsonDocument.Parse(File.ReadAllText(_path));
             var s = doc.RootElement.Deserialize<AppSettings>();
             // Explicit JSON nulls bypass C# property initializers.
-            if (s is null || s.Prayer is null || s.Couch is null || s.Morning is null ||
+            if (s is null || s.Prayer is null ||
                 s.Theme is null || s.DisplaySdrBrightness is null ||
                 s.Cards is null || s.Cards.Any(c => c?.Id is null))
                 throw new JsonException("Missing required settings.");

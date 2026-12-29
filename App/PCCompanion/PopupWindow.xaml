@@ -581,61 +581,6 @@
                     </Border>
                 </Popup>
 
-                <!-- Couch / Morning scene buttons — two compact pills side by side (same
-                     BtnBrush style as the card action buttons). Canvas.Top is set
-                     dynamically by LayoutCards; Canvas.Left positions them in one row. -->
-                <Border x:Name="CouchModeBtn"
-                        Canvas.Left="40" Canvas.Top="402"
-                        Width="165" Height="34" CornerRadius="17"
-                        Background="{DynamicResource BtnBrush}"
-                        Cursor="Hand"
-                        MouseLeftButtonDown="OnCouchModeClick">
-                    <StackPanel Orientation="Horizontal"
-                                HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <TextBlock x:Name="CouchModeText"
-                                   Text="Couch Mode"
-                                   FontFamily="Segoe UI" FontSize="13" FontWeight="Bold"
-                                   Foreground="{DynamicResource TextBrush}"
-                                   VerticalAlignment="Center"/>
-                        <TextBlock x:Name="CouchModeStatus"
-                                   Text="● OFF"
-                                   Margin="8,0,0,0"
-                                   FontFamily="Segoe UI" FontSize="12" FontWeight="Bold"
-                                   Foreground="{DynamicResource BadBrush}"
-                                   VerticalAlignment="Center">
-                            <TextBlock.Effect>
-                                <DropShadowEffect Color="Black" ShadowDepth="0" BlurRadius="0" Opacity="0.7"/>
-                            </TextBlock.Effect>
-                        </TextBlock>
-                    </StackPanel>
-                </Border>
-
-                <Border x:Name="MorningModeBtn"
-                        Canvas.Left="215" Canvas.Top="402"
-                        Width="165" Height="34" CornerRadius="17"
-                        Background="{DynamicResource BtnBrush}"
-                        Cursor="Hand"
-                        MouseLeftButtonDown="OnMorningModeClick">
-                    <StackPanel Orientation="Horizontal"
-                                HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <TextBlock x:Name="MorningModeText"
-                                   Text="Morning"
-                                   FontFamily="Segoe UI" FontSize="13" FontWeight="Bold"
-                                   Foreground="{DynamicResource TextBrush}"
-                                   VerticalAlignment="Center"/>
-                        <TextBlock x:Name="MorningModeStatus"
-                                   Text="● OFF"
-                                   Margin="8,0,0,0"
-                                   FontFamily="Segoe UI" FontSize="12" FontWeight="Bold"
-                                   Foreground="{DynamicResource BadBrush}"
-                                   VerticalAlignment="Center">
-                            <TextBlock.Effect>
-                                <DropShadowEffect Color="Black" ShadowDepth="0" BlurRadius="0" Opacity="0.7"/>
-                            </TextBlock.Effect>
-                        </TextBlock>
-                    </StackPanel>
-                </Border>
-
                 <!-- Settings toggle -->
                 <TextBlock x:Name="SettingsToggleBtn"
                            Canvas.Left="0" Canvas.Top="402"

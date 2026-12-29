@@ -118,19 +118,6 @@ function Draw-Symbol($g, [string]$name, [float]$s, [string]$accent) {
 			$g.FillRegion($b, $region)
 			$region.Dispose(); $cut.Dispose(); $path.Dispose(); $b.Dispose()
 		}
-		"toggle-couch-mode" {
-			$g.DrawLine($p, $s*.28, $s*.44, $s*.72, $s*.44)
-			$g.DrawArc($p, $s*.21, $s*.34, $s*.18, $s*.22, 90, 180)
-			$g.DrawArc($p, $s*.61, $s*.34, $s*.18, $s*.22, 270, 180)
-			$g.DrawLine($p, $s*.30, $s*.62, $s*.70, $s*.62)
-		}
-		"toggle-morning-mode" {
-			$b = Brush $accent
-			$g.FillEllipse($b, $s*.43, $s*.30, $s*.14, $s*.14)
-			$b.Dispose()
-			$g.DrawArc($p, $s*.28, $s*.28, $s*.44, $s*.44, 200, 140)
-			$g.DrawLine($p, $s*.30, $s*.66, $s*.70, $s*.66)
-		}
 	}
 	$p.Dispose()
 }
@@ -177,8 +164,6 @@ $actions = @{
 	"dial-brightness"     = @{ Label = "BRT"; Accent = "#20D6FF" }
 	"dial-sdr"            = @{ Label = "SDR"; Accent = "#A8FFB8" }
 	"dial-dim"            = @{ Label = "DIM"; Accent = "#9B8CFF" }
-	"toggle-couch-mode"   = @{ Label = "COUCH"; Accent = "#FF5C5C" }
-	"toggle-morning-mode" = @{ Label = "MORN"; Accent = "#FFA94D" }
 }
 
 foreach ($name in $actions.Keys) {

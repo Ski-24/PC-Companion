@@ -37,7 +37,6 @@ public partial class PopupWindow : Window
     private bool _brightnessCapturing;
     private bool _sdrCapturing;
     private bool _dimCapturing;
-    private bool _sceneInProgress;
     private bool _audioSwitchInProgress;
     // Dim unlocks when the selected SDR display reaches its hardware floor.
     private bool _dimRevealed;
@@ -62,8 +61,6 @@ public partial class PopupWindow : Window
     private bool _sdrSetInProgress;
     private readonly Dictionary<string, double> _pendingSdr = new();
     private DateTimeOffset _suppressCommandPopupUntil;
-    private TextBlock? _couchAudioText;
-    private TextBlock? _morningAudioText;
 
     // Auto-hide for command-triggered shows (Stream Deck / CLI). Manual/tray shows never arm it.
     private readonly DispatcherTimer _autoHideTimer;
@@ -104,7 +101,6 @@ public partial class PopupWindow : Window
         ["Theme"]   = false,
         ["Prayer"]  = false,
         ["Display"] = false,
-        ["Modes"]   = false,
     };
     private double _settingsContentH;
 
@@ -433,8 +429,6 @@ public partial class PopupWindow : Window
             case "--switch-audio":      await DoSwitchAudio();    break;
             case "--toggle-hdr":        await DoToggleHdr();      break;
             case "--toggle-auto-hdr":   await DoToggleAutoHdr();  break;
-            case "--toggle-couch-mode": await RunCouchToggle();   break;
-            case "--toggle-morning-mode": await RunMorningToggle(); break;
             default: Logger.Log($"HandleCommand: unknown command '{command}'"); break;
         }
     }
@@ -631,13 +625,18 @@ public partial class PopupWindow : Window
         _actionInProgress = true;
         dialog.Selected += index =>
         {
-            var settings = AppSettings.Current;
-            settings.SelectedDisplayId = choices[index].Id;
-            settings.Save();
-            RefreshState();
+            SelectDisplay(choices[index].Id);
         };
         dialog.Closed += (_, _) => _actionInProgress = false;
         dialog.Show();
+    }
+
+    private void SelectDisplay(string id)
+    {
+        var settings = AppSettings.Current;
+        settings.SelectedDisplayId = id;
+        settings.Save();
+        RefreshState();
     }
 
     private void SetDisplayCardHeight(int height)
@@ -760,7 +759,7 @@ public partial class PopupWindow : Window
 
     private async Task DoToggleHdr()
     {
-        if (_hdrToggleInProgress || _sceneInProgress || _brightnessSetInProgress ||
+        if (_hdrToggleInProgress || _brightnessSetInProgress ||
             _sdrSetInProgress || _display is not { } display) return;
         _hdrToggleInProgress = true;
         _actionInProgress = true;
@@ -828,13 +827,6 @@ public partial class PopupWindow : Window
             y += cardH + 18;
         }
 
-        // Scene buttons (Couch + Morning) share one row between the cards and Settings.
-        CouchModeBtn.Visibility   = Visibility.Visible;
-        MorningModeBtn.Visibility = Visibility.Visible;
-        Canvas.SetTop(CouchModeBtn, y);
-        Canvas.SetTop(MorningModeBtn, y);
-        y += 34 + 16; // button height + gap
-
         Canvas.SetTop(SettingsToggleBtn, y);
         CardsCanvas.Height = y + 32; // room for the toggle label + bottom padding
     }
@@ -853,17 +845,10 @@ public partial class PopupWindow : Window
         var curDev = AudioManager.GetCurrentDefault();
         string cur = curDev.Id;
 
-        // Match the live default to a configured device by ID first, then by normalized
-        // friendly name. Endpoint IDs can change (reconnect / driver update), and Couch
-        // Mode or an external switch may set a device whose saved ID is stale ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â the plain
-        // ID compare would then mislabel the indicator.
         // The Audio card cycles through whichever device slots are configured (2 or 3).
         // Slots are matched to the live default by ID first, then normalized friendly name.
         var audioSlots = AudioManager.ConfiguredSlots(cfg);
 
-        // Not set up until at least two devices are chosen. Mirror the Couch/Morning "Setup"
-        // state: dim the card, show a hint + tooltip. OnAudioClick/DoSwitchAudio also refuse
-        // to run while under-configured, so the card matches what the button will do.
         if (audioSlots.Count < 2)
         {
             AudioStatus.Text       = "Set up in Settings";
@@ -908,24 +893,15 @@ public partial class PopupWindow : Window
         var hdr = HdrDetector.GetAdvancedColorState(display);
         bool hdrOn = hdr.Enabled;
         UpdateHdrAvailability(hdr);
-        var sceneDisplay = cfg.Couch.Active || cfg.Morning.Active ? GetSceneDisplay() : null;
-        bool sameDisplay = sceneDisplay?.Id == display?.Id;
-        var sceneHdr = sameDisplay ? hdrOn : HdrDetector.IsEnabled(sceneDisplay);
-        var brtTask = Task.Run(() => (Selected: BrightnessService.Get(display),
-            Scene: sameDisplay ? -1 : BrightnessService.Get(sceneDisplay)));
+        var brtTask = Task.Run(() => BrightnessService.Get(display));
         var autoHdr = AutoHdrService.GetState();
-        var brightness = await brtTask;
+        int brt = await brtTask;
         if (!ReferenceEquals(_displayRefresh, refresh)) return;
 
-        int brt = brightness.Selected;
         _lastKnownBrightness = !_brightnessSetInProgress && brt >= 0 ? brt : null;
         if (_brightnessSetInProgress && display is not null &&
             _requestedBrightness.TryGetValue(display.Id, out int requested))
             brt = requested;
-
-        if (!_sceneInProgress && sceneDisplay is not null)
-            RecalculateModeStatus(gopherOn, sceneHdr, autoHdr,
-                sameDisplay ? brightness.Selected : brightness.Scene, cur, curDev.Name);
 
         _hdrOnLast = hdrOn;
         _dimRevealed = _canDim && !hdrOn && _lastKnownBrightness == 0 && brt == 0;
@@ -1036,8 +1012,6 @@ public partial class PopupWindow : Window
 
         _suppressSliders = false;
 
-        UpdateCouchButton();
-        UpdateMorningButton();
         WriteStatusJson(gopherOn, hdrOn, autoHdr, brt);
     }
 
@@ -1057,8 +1031,6 @@ public partial class PopupWindow : Window
                 gopher = gopherOn,
                 hdr = hdrOn,
                 autoHdr = autoHdr == AutoHdrService.State.Unknown ? (bool?)null : autoHdr == AutoHdrService.State.On,
-                couchMode = cfg.Couch.Active,
-                morningMode = cfg.Morning.Active,
                 audio = curSlot == 0 ? curDev.Name : AudioManager.SlotLabel(cfg, curSlot),
                 audioDeviceIndex = curSlot,
                 device1 = cfg.Device1Label,
@@ -1124,398 +1096,12 @@ public partial class PopupWindow : Window
         catch (Exception ex) { Logger.Log($"WriteSliderStatusJson: {ex.Message}"); }
     }
 
-    // ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ Scenes (Couch / Morning) ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬
     private static void WriteStatusJsonAtomic(string json)
     {
         Directory.CreateDirectory(AppPaths.Config);
         string tempPath = Path.Combine(AppPaths.Config, $"status.{Guid.NewGuid():N}.tmp");
         File.WriteAllText(tempPath, json);
         File.Move(tempPath, AppPaths.StatusJson, true);
-    }
-
-    // Couch and Morning are two "scenes": press once to drive the display/audio/gopher
-    // to a set of targets (snapshotting the current state first), press again to restore
-    // that snapshot. Both run through the same ApplyScene* engine so the SDR-only
-    // brightness ordering lives in one place; they differ only in their SceneSpec targets.
-
-    // Desired targets for a scene. ManageX = "this scene controls X"; the *On flag is the
-    // target value when managed.
-    private sealed class SceneSpec
-    {
-        public string Name = "Scene";
-        public bool SaveState;
-        public bool ManageGopher;  public bool GopherOn;
-        public bool ManageHdr;     public bool HdrOn;
-        public bool ManageAutoHdr; public bool AutoHdrOn;
-        public bool ManageBrightness; public int BrightnessTarget;
-        public bool ManageAudio;   public string AudioId = ""; public string AudioLabel = "";
-    }
-
-    private static SceneSpec BuildCouchSpec(CouchModeConfig c) => new()
-    {
-        Name = "Couch", SaveState = c.SaveStateBeforeApply,
-        ManageGopher = c.ToggleGopher, GopherOn = true,    // Couch: Gopher ON
-        ManageHdr    = c.ToggleHdr,    HdrOn    = false,   // Couch: HDR OFF
-        ManageAutoHdr = false,
-        ManageBrightness = c.SetBrightness, BrightnessTarget = c.TargetBrightness,
-        ManageAudio  = c.SwitchAudio,  AudioId  = c.TargetAudioId, AudioLabel = c.TargetAudioLabel,
-    };
-
-    private static SceneSpec BuildMorningSpec(MorningModeConfig m) => new()
-    {
-        Name = "Morning", SaveState = m.SaveStateBeforeApply,
-        ManageGopher = m.ManageGopher, GopherOn = false,   // Morning: Gopher OFF
-        ManageHdr    = m.ManageHdr,    HdrOn    = true,    // Morning: HDR ON
-        ManageAutoHdr = m.ManageAutoHdr, AutoHdrOn = true, // Morning: Auto HDR ON
-        ManageBrightness = false,                          // Morning leaves brightness alone
-        ManageAudio  = m.SwitchAudio,  AudioId  = m.TargetAudioId, AudioLabel = m.TargetAudioLabel,
-    };
-
-    private static void RecalculateModeStatus(
-        bool gopherOn,
-        bool hdrOn,
-        AutoHdrService.State autoHdr,
-        int brightness,
-        string currentAudioId,
-        string currentAudioName)
-    {
-        var cfg = AppSettings.Current;
-        bool changed = false;
-
-        if (cfg.Couch.Active &&
-            !SceneMatches(BuildCouchSpec(cfg.Couch), gopherOn, hdrOn, autoHdr, brightness, currentAudioId, currentAudioName))
-        {
-            Logger.Log("Couch Mode: real state no longer matches preset; marking OFF and clearing restore snapshot");
-            cfg.Couch.Active = false;
-            cfg.Couch.Saved = null;
-            changed = true;
-        }
-
-        if (cfg.Morning.Active &&
-            !SceneMatches(BuildMorningSpec(cfg.Morning), gopherOn, hdrOn, autoHdr, brightness, currentAudioId, currentAudioName))
-        {
-            Logger.Log("Morning Mode: real state no longer matches preset; marking OFF and clearing restore snapshot");
-            cfg.Morning.Active = false;
-            cfg.Morning.Saved = null;
-            changed = true;
-        }
-
-        if (changed)
-        {
-            cfg.Save();
-            AppSettings.Invalidate();
-        }
-    }
-
-    private DisplayMonitor? GetSceneDisplay()
-    {
-        var settings = AppSettings.Current;
-        string? id = settings.Couch.Active ? settings.Couch.Saved?.DisplayId :
-            settings.Morning.Active ? settings.Morning.Saved?.DisplayId : null;
-        return string.IsNullOrEmpty(id) ? _monitors.FirstOrDefault() : _monitors.Find(m => m.Id == id);
-    }
-
-    private async Task RecalculateModeStatusFromRealState()
-    {
-        RefreshDisplaySelection();
-        var display = GetSceneDisplay();
-        if (display is null) return;
-        var curDev = AudioManager.GetCurrentDefault();
-        bool hdrOn = HdrDetector.IsEnabled(display);
-        var autoHdr = AutoHdrService.GetState();
-        int brightness = await Task.Run(() => BrightnessService.Get(display));
-        RecalculateModeStatus(ControllerControlsEnabled, hdrOn, autoHdr, brightness, curDev.Id, curDev.Name);
-    }
-
-    private static bool SceneMatches(
-        SceneSpec spec,
-        bool gopherOn,
-        bool hdrOn,
-        AutoHdrService.State autoHdr,
-        int brightness,
-        string currentAudioId,
-        string currentAudioName)
-    {
-        if (spec.ManageGopher && gopherOn != spec.GopherOn) return false;
-        if (spec.ManageHdr && hdrOn != spec.HdrOn) return false;
-
-        if (spec.ManageAutoHdr)
-        {
-            if (autoHdr == AutoHdrService.State.Unknown) return false;
-            if ((autoHdr == AutoHdrService.State.On) != spec.AutoHdrOn) return false;
-        }
-
-        if (spec.ManageBrightness)
-        {
-            if (brightness < 0) return false;
-            if (Math.Abs(brightness - spec.BrightnessTarget) > 2) return false;
-        }
-
-        if (spec.ManageAudio && (!string.IsNullOrEmpty(spec.AudioId) || !string.IsNullOrEmpty(spec.AudioLabel)) &&
-            !AudioTargetMatches(currentAudioId, currentAudioName, spec.AudioId, spec.AudioLabel))
-            return false;
-
-        return true;
-    }
-
-    private static bool AudioTargetMatches(string currentAudioId, string currentAudioName, string targetAudioId, string targetLabel)
-    {
-        if (string.IsNullOrEmpty(targetAudioId) && string.IsNullOrEmpty(targetLabel)) return true;
-        if (!string.IsNullOrEmpty(targetAudioId) && currentAudioId == targetAudioId) return true;
-
-        // Resolve the target's name from the live device list by ID; if the saved ID is
-        // stale (no longer a live endpoint) fall back to the saved label, so a switch that
-        // succeeded by name still counts as a match.
-        var devices = AudioManager.GetRenderDevices();
-        var target = devices.FirstOrDefault(d => d.Id == targetAudioId);
-        string targetName = !string.IsNullOrEmpty(target.Name) ? target.Name : targetLabel;
-
-        return !string.IsNullOrEmpty(targetName) &&
-               !string.IsNullOrEmpty(currentAudioName) &&
-               AudioManager.LabelsReferToSameOutput(currentAudioName, targetName);
-    }
-
-    private void UpdateCouchButton()   => UpdateSceneStatus(CouchModeBtn,   CouchModeStatus,
-        AppSettings.Current.Couch.Active,   AppSettings.Current.Couch.Configured,   "Couch Mode");
-    private void UpdateMorningButton() => UpdateSceneStatus(MorningModeBtn, MorningModeStatus,
-        AppSettings.Current.Morning.Active, AppSettings.Current.Morning.Configured, "Morning Mode");
-
-    private static void UpdateSceneStatus(Border btn, TextBlock status, bool active, bool configured, string name)
-    {
-        var res = Application.Current.Resources;
-
-        // Not set up yet: dim the pill, show a "Setup" hint, and explain via tooltip.
-        // The toggle handlers refuse to run until the mode is configured in Settings.
-        if (!configured)
-        {
-            status.Text       = "Setup";
-            status.Foreground = (Brush)res["DimBrush"];
-            btn.Opacity       = 0.55;
-            btn.ToolTip       = $"Set up {name} in Settings first.";
-            return;
-        }
-
-        btn.Opacity       = 1.0;
-        btn.ToolTip       = null;
-        status.Text       = active ? "ON" : "OFF";
-        status.Foreground = active ? (Brush)res["GoodBrush"] : (Brush)res["BadBrush"];
-    }
-
-    private async void OnCouchModeClick(object sender, MouseButtonEventArgs e)
-    {
-        if (_editMode) { e.Handled = true; return; }
-        e.Handled = true;
-        await RunCouchToggle();
-        Activate();
-    }
-
-    private async void OnMorningModeClick(object sender, MouseButtonEventArgs e)
-    {
-        if (_editMode) { e.Handled = true; return; }
-        e.Handled = true;
-        await RunMorningToggle();
-        Activate();
-    }
-
-    // Toggles Couch Mode on/off. Safe to call from the tray/CLI even while the popup
-    // is hidden (only touches window-owned UI elements, never Activates/Shows).
-    public async Task RunCouchToggle(Func<bool>? stillRequested = null)
-    {
-        if (!AppSettings.Current.Couch.Configured)  // not set up yet — leave the pill in its "Setup" state
-        {
-            Logger.Log("Couch Mode toggle ignored: not configured in Settings");
-            UpdateCouchButton();
-            return;
-        }
-        if (_sceneInProgress || _hdrToggleInProgress || _brightnessSetInProgress || _sdrSetInProgress) return;
-        _sceneInProgress  = true;
-        _actionInProgress = true;                  // keep popup open during the toggle
-        CouchModeStatus.Text = "...";
-        try
-        {
-            await RecalculateModeStatusFromRealState();
-            if (stillRequested != null && !stillRequested()) return;
-            var couch = AppSettings.Current.Couch;
-
-            if (!couch.Active)
-            {
-                // Scenes are mutually exclusive: restore Morning to baseline first, so its
-                // status reads OFF and any state it changed (e.g. HDR) is undone before
-                // Couch snapshots and applies its own targets.
-                await DeactivateMorning();
-                couch.Saved  = await ApplySceneOn(BuildCouchSpec(couch));
-                couch.Active = true;
-            }
-            else
-            {
-                await ApplySceneOff(BuildCouchSpec(couch), couch.Saved);
-                couch.Active = false; couch.Saved = null;
-            }
-
-            AppSettings.Current.Save();
-            AppSettings.Invalidate();
-            if (IsVisible) RefreshState();          // reflect HDR/brightness/audio changes
-        }
-        catch (Exception ex) { Logger.Log($"CouchToggle: {ex.Message}"); }
-        finally
-        {
-            _sceneInProgress  = false;
-            _actionInProgress = false;
-            UpdateCouchButton();
-            UpdateMorningButton();
-        }
-    }
-
-    // Toggles Morning Mode on/off. Mirror of RunCouchToggle.
-    public async Task RunMorningToggle(Func<bool>? stillRequested = null)
-    {
-        if (!AppSettings.Current.Morning.Configured)  // not set up yet — leave the pill in its "Setup" state
-        {
-            Logger.Log("Morning Mode toggle ignored: not configured in Settings");
-            UpdateMorningButton();
-            return;
-        }
-        if (_sceneInProgress || _hdrToggleInProgress || _brightnessSetInProgress || _sdrSetInProgress) return;
-        _sceneInProgress  = true;
-        _actionInProgress = true;
-        MorningModeStatus.Text = "...";
-        try
-        {
-            await RecalculateModeStatusFromRealState();
-            if (stillRequested != null && !stillRequested()) return;
-            var morning = AppSettings.Current.Morning;
-
-            if (!morning.Active)
-            {
-                await DeactivateCouch();            // mutual exclusivity (see RunCouchToggle)
-                morning.Saved  = await ApplySceneOn(BuildMorningSpec(morning));
-                morning.Active = true;
-            }
-            else
-            {
-                await ApplySceneOff(BuildMorningSpec(morning), morning.Saved);
-                morning.Active = false; morning.Saved = null;
-            }
-
-            AppSettings.Current.Save();
-            AppSettings.Invalidate();
-            if (IsVisible) RefreshState();
-        }
-        catch (Exception ex) { Logger.Log($"MorningToggle: {ex.Message}"); }
-        finally
-        {
-            _sceneInProgress  = false;
-            _actionInProgress = false;
-            UpdateCouchButton();
-            UpdateMorningButton();
-        }
-    }
-
-    // Restores a scene to its saved baseline if active, without persisting/refreshing
-    // (the caller does that). Used to enforce one-scene-at-a-time: turning one scene on
-    // first turns the other off so its button shows the real OFF status.
-    private async Task DeactivateCouch()
-    {
-        var c = AppSettings.Current.Couch;
-        if (!c.Active) return;
-        await ApplySceneOff(BuildCouchSpec(c), c.Saved);
-        c.Active = false; c.Saved = null;
-    }
-
-    private async Task DeactivateMorning()
-    {
-        var m = AppSettings.Current.Morning;
-        if (!m.Active) return;
-        await ApplySceneOff(BuildMorningSpec(m), m.Saved);
-        m.Active = false; m.Saved = null;
-    }
-
-    // Applies a scene's targets, returning the snapshot to restore later (null if the
-    // scene doesn't save state).
-    private async Task<SceneSnapshot?> ApplySceneOn(SceneSpec spec)
-    {
-        Logger.Log($"{spec.Name} Mode: turning ON");
-
-        var display = HdrDetector.Primary();
-        SceneSnapshot? snap = null;
-        if (spec.SaveState)
-        {
-            snap = new SceneSnapshot
-            {
-                GopherWasRunning = ControllerControlsEnabled,
-                DisplayId        = display?.Id ?? "",
-                HdrWasOn         = HdrDetector.IsEnabled(display),
-                AutoHdrWasOn     = await Task.Run(() => AutoHdrService.GetState()) == AutoHdrService.State.On,
-                PrevBrightness   = await Task.Run(() => BrightnessService.Get(display)),
-                PrevAudioId      = AudioManager.GetCurrentDefaultId(),
-            };
-            Logger.Log($"{spec.Name} Mode: saved state gopher={snap.GopherWasRunning} hdr={snap.HdrWasOn} " +
-                       $"autohdr={snap.AutoHdrWasOn} brt={snap.PrevBrightness} audio={snap.PrevAudioId}");
-        }
-
-        if (spec.ManageGopher)
-            SetControllerControls(spec.GopherOn);
-
-        await DriveHdrAndBrightness(display?.Id, spec.ManageHdr, spec.HdrOn, spec.ManageBrightness, spec.BrightnessTarget);
-
-        if (spec.ManageAutoHdr)
-            await SetAutoHdrState(spec.AutoHdrOn, spec.Name);
-
-        if (spec.ManageAudio && (!string.IsNullOrEmpty(spec.AudioId) || !string.IsNullOrEmpty(spec.AudioLabel)))
-            await Task.Run(() => AudioManager.TrySetDefaultByIdOrName(spec.AudioId, spec.AudioLabel));
-
-        return snap;
-    }
-
-    // Restores the snapshot taken when the scene was turned on.
-    private async Task ApplySceneOff(SceneSpec spec, SceneSnapshot? s)
-    {
-        Logger.Log($"{spec.Name} Mode: turning OFF (restoring)");
-        if (s is null) { Logger.Log($"{spec.Name} Mode: no saved state ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â nothing to restore"); return; }
-
-        if (spec.ManageGopher)
-            SetControllerControls(s.GopherWasRunning);
-
-        // Older snapshots predate display selection and restore against the primary.
-        string? displayId = string.IsNullOrEmpty(s.DisplayId) ? HdrDetector.Primary()?.Id : s.DisplayId;
-        await DriveHdrAndBrightness(displayId, spec.ManageHdr, s.HdrWasOn, spec.ManageBrightness, s.PrevBrightness);
-
-        if (spec.ManageAutoHdr)
-            await SetAutoHdrState(s.AutoHdrWasOn, spec.Name);
-
-        if (spec.ManageAudio && !string.IsNullOrEmpty(s.PrevAudioId))
-            await Task.Run(() => AudioManager.TrySetDefault(s.PrevAudioId));
-    }
-
-    // Drives HDR to a target and (optionally) brightness to a target, ordering the two so
-    // the brightness write always lands while the panel is in SDR. DDC/CI brightness only
-    // takes effect in SDR on this hardware: under HDR the high-level SetMonitorBrightness
-    // fails (err 0xC0262582) and the VCP fallback reports success but the panel ignores it.
-    // So: turning HDR OFF ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ flip HDR first, then write brightness; turning HDR ON ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ write
-    // brightness first (still SDR), then flip HDR. (HDR-on Get still reads correctly, only
-    // Set is affected, so the snapshot itself is reliable.)
-    private async Task DriveHdrAndBrightness(string? displayId, bool manageHdr, bool hdrTarget,
-        bool manageBrightness, int brightness)
-    {
-        if (displayId is null) return;
-        if (manageHdr && !hdrTarget && !await SetHdrState(displayId, false)) return;
-        if (manageBrightness && brightness >= 0)
-        {
-            if (brightness > 0) _dimmer.Clear(displayId);
-            await Task.Run(() => BrightnessService.Set(displayId, brightness));
-        }
-        if (manageHdr && hdrTarget) await SetHdrState(displayId, true);
-    }
-
-    // Drives Auto HDR to a target state (only if it differs). No-op when the registry
-    // value is missing/unreadable (State.Unknown).
-    private static async Task SetAutoHdrState(bool desired, string ctx)
-    {
-        var st = await Task.Run(() => AutoHdrService.GetState());
-        if (st == AutoHdrService.State.Unknown) return;
-        if ((st == AutoHdrService.State.On) == desired) return;
-
-        await Task.Run(() => AutoHdrService.Toggle(st));
     }
 
     private async Task<bool> SetHdrState(string displayId, bool desired)
@@ -1542,132 +1128,6 @@ public partial class PopupWindow : Window
         }
         Logger.Log($"HDR did not reach the requested state on {display.SourceName}");
         return false;
-    }
-
-    private void ToggleCouch(string which)
-    {
-        var c = AppSettings.Current.Couch;
-        switch (which)
-        {
-            case "Gopher":     c.ToggleGopher         = !c.ToggleGopher;         break;
-            case "Hdr":        c.ToggleHdr            = !c.ToggleHdr;            break;
-            case "Brightness": c.SetBrightness        = !c.SetBrightness;        break;
-            case "Audio":      c.SwitchAudio          = !c.SwitchAudio;          break;
-            case "SaveState":  c.SaveStateBeforeApply = !c.SaveStateBeforeApply; break;
-        }
-        c.Configured = true;
-        AppSettings.Current.Save();
-        AppSettings.Invalidate();
-        RefreshSettingsPanel();
-    }
-
-    private void ShowCouchAudioDropdown(Border anchor)
-    {
-        var devices = AudioManager.GetRenderDevices();
-        if (devices.Count == 0) return;
-
-        // Index 0 = "Select" (none); real devices follow at +1, so a target can be reset.
-        var names  = new List<string> { "Select" };
-        names.AddRange(devices.Select(d => d.Name));
-        var couch = AppSettings.Current.Couch;
-        int found  = AudioManager.FindConfiguredDeviceIndex(
-            devices, couch.TargetAudioId, couch.TargetAudioLabel);
-        int selIdx = found < 0 ? 0 : found + 1;
-
-        var drop = new DropdownWindow(names, selIdx, anchor) { Owner = this };
-
-        _actionInProgress = true;
-        drop.Selected += idx =>
-        {
-            if (idx <= 0) OnCouchAudioClear();
-            else          OnCouchAudioSelect(devices[idx - 1]);
-        };
-        drop.Closed   += (_, _) => _actionInProgress = false;
-        drop.Show();
-    }
-
-    private void OnCouchAudioSelect((string Id, string Name) dev)
-    {
-        var cfg = AppSettings.Current;
-        cfg.Couch.TargetAudioId    = dev.Id;
-        cfg.Couch.TargetAudioLabel = dev.Name;
-        cfg.Couch.Configured       = true;
-        cfg.Save();
-        AppSettings.Invalidate();
-        if (_couchAudioText is not null) _couchAudioText.Text = dev.Name;
-    }
-
-    private void OnCouchAudioClear()
-    {
-        var cfg = AppSettings.Current;
-        cfg.Couch.TargetAudioId    = "";
-        cfg.Couch.TargetAudioLabel = "";
-        cfg.Save();
-        AppSettings.Invalidate();
-        if (_couchAudioText is not null) _couchAudioText.Text = "Select...";
-    }
-
-    private void ToggleMorning(string which)
-    {
-        var m = AppSettings.Current.Morning;
-        switch (which)
-        {
-            case "Gopher":    m.ManageGopher         = !m.ManageGopher;         break;
-            case "Hdr":       m.ManageHdr            = !m.ManageHdr;            break;
-            case "AutoHdr":   m.ManageAutoHdr        = !m.ManageAutoHdr;        break;
-            case "Audio":     m.SwitchAudio          = !m.SwitchAudio;          break;
-            case "SaveState": m.SaveStateBeforeApply = !m.SaveStateBeforeApply; break;
-        }
-        m.Configured = true;
-        AppSettings.Current.Save();
-        AppSettings.Invalidate();
-        RefreshSettingsPanel();
-    }
-
-    private void ShowMorningAudioDropdown(Border anchor)
-    {
-        var devices = AudioManager.GetRenderDevices();
-        if (devices.Count == 0) return;
-
-        // Index 0 = "Select" (none); real devices follow at +1, so a target can be reset.
-        var names  = new List<string> { "Select" };
-        names.AddRange(devices.Select(d => d.Name));
-        var morning = AppSettings.Current.Morning;
-        int found  = AudioManager.FindConfiguredDeviceIndex(
-            devices, morning.TargetAudioId, morning.TargetAudioLabel);
-        int selIdx = found < 0 ? 0 : found + 1;
-
-        var drop = new DropdownWindow(names, selIdx, anchor) { Owner = this };
-
-        _actionInProgress = true;
-        drop.Selected += idx =>
-        {
-            if (idx <= 0) OnMorningAudioClear();
-            else          OnMorningAudioSelect(devices[idx - 1]);
-        };
-        drop.Closed   += (_, _) => _actionInProgress = false;
-        drop.Show();
-    }
-
-    private void OnMorningAudioSelect((string Id, string Name) dev)
-    {
-        var cfg = AppSettings.Current;
-        cfg.Morning.TargetAudioId    = dev.Id;
-        cfg.Morning.TargetAudioLabel = dev.Name;
-        cfg.Morning.Configured       = true;
-        cfg.Save();
-        AppSettings.Invalidate();
-        if (_morningAudioText is not null) _morningAudioText.Text = dev.Name;
-    }
-
-    private void OnMorningAudioClear()
-    {
-        var cfg = AppSettings.Current;
-        cfg.Morning.TargetAudioId    = "";
-        cfg.Morning.TargetAudioLabel = "";
-        cfg.Save();
-        AppSettings.Invalidate();
-        if (_morningAudioText is not null) _morningAudioText.Text = "Select...";
     }
 
     // ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ Slider helpers ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬
@@ -1728,7 +1188,7 @@ public partial class PopupWindow : Window
 
     private Task ApplyBrightnessValue(double value)
     {
-        if (_sceneInProgress || _hdrToggleInProgress || _display is not { CanAddress: true } display ||
+        if (_hdrToggleInProgress || _display is not { CanAddress: true } display ||
             HdrDetector.IsEnabled(display)) return Task.CompletedTask;
         if (_lastKnownBrightness is null && IsVisible && !BrightnessSlider.IsEnabled)
             return Task.CompletedTask;
@@ -1879,7 +1339,7 @@ public partial class PopupWindow : Window
         if (_display is not { } display) return;
         int pct = (int)Math.Round(Math.Clamp(value, 0, 100));
         if (pct > 0 && (!_canDim || !_dimRevealed ||
-            _brightnessSetInProgress || _hdrToggleInProgress || _sceneInProgress ||
+            _brightnessSetInProgress || _hdrToggleInProgress ||
             _lastKnownBrightness != 0 || HdrDetector.IsEnabled(_display)))
         {
             Logger.Log("Dim ignored because the selected display must be in SDR at 0% brightness");
@@ -1960,7 +1420,7 @@ public partial class PopupWindow : Window
 
     private Task ApplySdrValue(double value)
     {
-        if (_sceneInProgress || _hdrToggleInProgress || _display is not { } display ||
+        if (_hdrToggleInProgress || _display is not { } display ||
             !HdrSliderService.IsSupported || !HdrDetector.IsEnabled(display)) return Task.CompletedTask;
 
         double val = ClampSdr(Math.Round(value, 1));
@@ -2075,7 +1535,6 @@ public partial class PopupWindow : Window
         // Reset control references; only expanded sections rebuild them.
         _dropText1 = null!; _dropText2 = null!; _dropText3 = null!;
         _prayerCountryText = null!; _prayerCityText = null!; _prayerMethodText = null;
-        _couchAudioText = null; _morningAudioText = null;
 
         double y = 8;
         void Add(UIElement el) => SettingsPanel.Children.Add(el);
@@ -2220,88 +1679,6 @@ public partial class PopupWindow : Window
                 () => ToggleSlider("Sdr")); y += 28;
             BuildSliderToggleRow("Auto HDR", y, s.AutoHdrEnabled,
                 () => ToggleSlider("AutoHdr")); y += 32;
-        }
-        y += 6;
-
-        // Modes (Couch + Morning)
-        Header("Modes", "Modes");
-        if (Exp("Modes"))
-        {
-
-        // ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ Couch Mode settings ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬
-            var c = AppSettings.Current.Couch;
-            Add(SectionLabel("Couch Mode", y)); y += 24;
-            BuildSliderToggleRow("Controllers On",  y, c.ToggleGopher,         () => ToggleCouch("Gopher"));    y += 28;
-            BuildSliderToggleRow("HDR Off",          y, c.ToggleHdr,            () => ToggleCouch("Hdr"));       y += 28;
-            BuildSliderToggleRow("Dim Brightness",   y, c.SetBrightness,        () => ToggleCouch("Brightness"));y += 28;
-            BuildSliderToggleRow("Switch Audio",     y, c.SwitchAudio,          () => ToggleCouch("Audio"));     y += 28;
-            BuildSliderToggleRow("Save State First", y, c.SaveStateBeforeApply, () => ToggleCouch("SaveState")); y += 32;
-
-            // Target brightness: label + value readout + slider
-            Add(FieldLabel("Brightness", y + 2));
-            var couchBrtLabel = new TextBlock
-            {
-                Text          = $"{c.TargetBrightness}%",
-                FontFamily    = new FontFamily("Segoe UI"),
-                FontSize      = 12,
-                FontWeight    = FontWeights.Bold,
-                Width         = 40,
-                TextAlignment = TextAlignment.Right,
-            };
-            couchBrtLabel.SetResourceReference(ForegroundProperty, "TextBrush");
-            Canvas.SetLeft(couchBrtLabel, 360);
-            Canvas.SetTop(couchBrtLabel, y + 2);
-
-            var couchBrtSlider = new Slider
-            {
-                Minimum = 0, Maximum = 100,
-                Width = 230, Height = 22,
-                Value = c.TargetBrightness,
-                IsSnapToTickEnabled = true, TickFrequency = 1,
-                Style = (Style)Application.Current.Resources["ThinSlider"],
-            };
-            Canvas.SetLeft(couchBrtSlider, 120);
-            Canvas.SetTop(couchBrtSlider, y);
-            couchBrtSlider.ValueChanged += (_, ev) => couchBrtLabel.Text = $"{(int)ev.NewValue}%";
-            // Persist on release rather than on every drag tick.
-            couchBrtSlider.PreviewMouseLeftButtonUp += (_, _) =>
-            {
-                var cfg = AppSettings.Current;
-                cfg.Couch.TargetBrightness = (int)couchBrtSlider.Value;
-                cfg.Couch.Configured       = true;
-                cfg.Save();
-                AppSettings.Invalidate();
-            };
-            Add(couchBrtSlider);
-            Add(couchBrtLabel);
-            y += 38;
-
-            // Target audio output dropdown (deviceNum 5)
-            Add(FieldLabel("Audio Out", y + 8));
-            var (couchAudioBtn, couchAudioTxt) = MakeDropButton(new Point(110, y), 5);
-            _couchAudioText = couchAudioTxt;
-            _couchAudioText.Text = string.IsNullOrEmpty(c.TargetAudioLabel) ? "Select..." : c.TargetAudioLabel;
-            couchAudioBtn.Width = 290;
-            Add(couchAudioBtn);
-            y += 50;
-
-        // ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ Morning Mode settings ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬
-            var m = AppSettings.Current.Morning;
-            Add(SectionLabel("Morning Mode", y)); y += 24;
-            BuildSliderToggleRow("Controllers Off", y, m.ManageGopher,         () => ToggleMorning("Gopher"));    y += 28;
-            BuildSliderToggleRow("HDR On",           y, m.ManageHdr,            () => ToggleMorning("Hdr"));       y += 28;
-            BuildSliderToggleRow("Auto HDR On",      y, m.ManageAutoHdr,        () => ToggleMorning("AutoHdr"));   y += 28;
-            BuildSliderToggleRow("Switch Audio",     y, m.SwitchAudio,          () => ToggleMorning("Audio"));     y += 28;
-            BuildSliderToggleRow("Save State First", y, m.SaveStateBeforeApply, () => ToggleMorning("SaveState")); y += 32;
-
-            // Target audio output dropdown (deviceNum 6)
-            Add(FieldLabel("Audio Out", y + 8));
-            var (morningAudioBtn, morningAudioTxt) = MakeDropButton(new Point(110, y), 6);
-            _morningAudioText = morningAudioTxt;
-            _morningAudioText.Text = string.IsNullOrEmpty(m.TargetAudioLabel) ? "Select..." : m.TargetAudioLabel;
-            morningAudioBtn.Width = 290;
-            Add(morningAudioBtn);
-            y += 44;
         }
         y += 6;
 
@@ -2544,8 +1921,6 @@ public partial class PopupWindow : Window
             e.Handled = true;
             if      (deviceNum == 3) ShowPrayerCountryDropdown(btn);
             else if (deviceNum == 4) ShowPrayerCityDropdown(btn);
-            else if (deviceNum == 5) ShowCouchAudioDropdown(btn);
-            else if (deviceNum == 6) ShowMorningAudioDropdown(btn);
             else if (deviceNum == 7) ShowPrayerMethodDropdown(btn);
             else                     ShowDropdown(deviceNum, btn);
         };
@@ -2964,14 +2339,6 @@ public partial class PopupWindow : Window
         };
         AutoHdrStatus.Effect = NewShadow();
 
-        CouchModeStatus.Foreground = CouchModeStatus.Text == "ON"
-            ? (Brush)res["GoodBrush"] : (Brush)res["BadBrush"];
-        CouchModeStatus.Effect = NewShadow();
-
-        MorningModeStatus.Foreground = MorningModeStatus.Text == "ON"
-            ? (Brush)res["GoodBrush"] : (Brush)res["BadBrush"];
-        MorningModeStatus.Effect = NewShadow();
-
         // These two keep their DynamicResource Foreground binding (never explicitly assigned
         // in code); only the effect cache needs forcing.
         PrayerStatus.Effect    = NewShadow();
@@ -3178,9 +2545,6 @@ public partial class PopupWindow : Window
             int h = c.Id == "Display" ? (int)DisplayCard.Height : CardHeights[c.Id];
             y += h + 18;
         }
-        // Hide the scene buttons while reordering cards ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â they aren't part of the layout grid.
-        CouchModeBtn.Visibility   = Visibility.Collapsed;
-        MorningModeBtn.Visibility = Visibility.Collapsed;
         Canvas.SetTop(SettingsToggleBtn, y);
         CardsCanvas.Height = y + 32;
     }

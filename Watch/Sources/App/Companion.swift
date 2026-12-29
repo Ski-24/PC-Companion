@@ -12,6 +12,8 @@ private struct RemoteView: View {
     @Environment(\.scenePhase) private var phase
     @State private var remote = AudioRemote()
     @State private var deck = Deck()
+    @State private var alerts = IqamaAlerts()
+    @State private var switching = false
     @State private var link: ControlLink?
     @State private var page = 0
     @State private var pad = false
@@ -40,17 +42,16 @@ private struct RemoteView: View {
     private var pages: some View {
         TabView(selection: $page) {
             volume.tag(0)
-            ForEach(1...4, id: \.self) { index in
-                ControlPage(deck: deck, page: index, visible: page == index && active,
-                    demo: simulated, openPad: { pad = true }, openPower: { power = true },
-                    switched: { page = 0 })
+            ForEach(1...5, id: \.self) { index in
+                ControlPage(deck: deck, audio: remote, alerts: alerts, page: index, visible: page == index && active,
+                    demo: simulated, openPad: { pad = true }, openPower: { power = true })
                     .tag(index)
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
         .overlay(alignment: .topLeading) {
             HStack(spacing: 4) {
-                ForEach(0...4, id: \.self) { i in
+                ForEach(0...5, id: \.self) { i in
                     Capsule().fill(i == page ? accent : Color.gray.opacity(0.6))
                         .frame(width: i == page ? 10 : 4, height: 4)
                 }
@@ -67,6 +68,18 @@ private struct RemoteView: View {
         }
         .sheet(isPresented: $power, onDismiss: { deck.closePower(); deck.refresh() }) {
             PowerSheet(deck: deck, simulated: simulated)
+        }
+        .onChange(of: deck.panel?.iqama) { _, plan in
+            if let plan, !simulated { alerts.update(plan) }
+        }
+        .onChange(of: deck.accessLost) { _, lost in
+            if lost && !simulated { alerts.disable() }
+        }
+        .onChange(of: deck.busy) { _, busy in
+            if switching && !busy {
+                switching = false
+                if active && page == 0 { remote.connect(link) }
+            }
         }
         .onChange(of: page) { _, _ in
             if active { updatePage() }
@@ -86,7 +99,8 @@ private struct RemoteView: View {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
                 if pad { continue }
-                if page == 0 { remote.refresh() } else { deck.refresh() }
+                if page <= 1 && !switching { remote.refresh() }
+                deck.refresh()
             }
         }
         .sheet(isPresented: $settings) { preferences }
@@ -94,7 +108,8 @@ private struct RemoteView: View {
 
     private var volume: some View {
         Group {
-            if let state = remote.confirmed {
+            if switching { ProgressView("Switching…") }
+            else if let state = remote.confirmed {
                 controls(state)
                     .focusable()
                     .focused($focused)
@@ -137,9 +152,10 @@ private struct RemoteView: View {
 
     private func updatePage() {
         focused = page == 0
-        remote.connect(page == 0 ? link : nil)
+        switching = false
+        remote.connect(page <= 1 ? link : nil)
         let route = page == 2 ? "display" : page == 4 ? "windows" : "controls"
-        deck.open(page == 0 ? nil : link, page == 0 ? "" : route)
+        deck.open(link, route)
     }
 
     private func activate() {
@@ -149,14 +165,16 @@ private struct RemoteView: View {
         if let demo {
             link = demo
             if let arg = CommandLine.arguments.first(where: { $0.hasPrefix("--page=") }),
-               let initial = Int(arg.dropFirst(7)), (1...4).contains(initial) { page = initial }
+               let initial = Int(arg.dropFirst(7)), (1...5).contains(initial) { page = initial }
             updatePage()
             if CommandLine.arguments.contains("--pad") { pad = true }
             return
         }
         #endif
         do {
+            let previous = saved
             saved = try Keychain.load()
+            if let previous, previous.token != saved?.token { alerts.disable() }
             guard let saved else {
                 failure = .unpaired
                 if !offeredSetup {
@@ -172,7 +190,8 @@ private struct RemoteView: View {
 
     private func controls(_ state: AudioState) -> some View {
         GeometryReader { bounds in
-            let height = bounds.size.height - 24
+            let height = bounds.size.height - 14
+            let canSwitch = deck.panel?.item("cycle") != nil
             let tint = remote.muted ? Color.orange : accent
             VStack(spacing: 0) {
                 Button { settings = true } label: {
@@ -183,7 +202,7 @@ private struct RemoteView: View {
                     }
                     .font(.system(size: 13, weight: .medium, design: .rounded))
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 29)
+                    .frame(maxWidth: .infinity, minHeight: 24)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -192,12 +211,27 @@ private struct RemoteView: View {
                     .font(.system(.headline, design: .rounded))
                     .lineLimit(1).minimumScaleFactor(0.65).truncationMode(.middle)
                     .padding(.horizontal, 4)
-                Spacer(minLength: 1)
+                if canSwitch {
+                    Button {
+                        deck.perform("cycle")
+                        if deck.busy {
+                            switching = true
+                            remote.connect(nil)
+                        }
+                    } label: {
+                        Label("Switch output", systemImage: "arrow.left.arrow.right")
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundStyle(accent)
+                            .frame(maxWidth: .infinity, minHeight: 28)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain).disabled(deck.busy)
+                }
+                Spacer(minLength: 0)
                 HStack(alignment: .firstTextBaseline, spacing: 1) {
                     Text("\(remote.volume)").monospacedDigit()
-                        .font(.system(size: height * 0.34, weight: .semibold, design: .rounded))
+                        .font(.system(size: height * (canSwitch ? 0.265 : 0.34), weight: .semibold, design: .rounded))
                     Text("%").foregroundStyle(tint)
-                        .font(.system(size: height * 0.15, weight: .semibold, design: .rounded))
+                        .font(.system(size: height * 0.125, weight: .semibold, design: .rounded))
                 }
                 .lineLimit(1).minimumScaleFactor(0.65)
                 .accessibilityElement(children: .ignore)
@@ -211,12 +245,12 @@ private struct RemoteView: View {
                     }
                 }
                 .padding(.horizontal, 12).accessibilityHidden(true)
-                Spacer(minLength: 7)
+                Spacer(minLength: 4)
                 Button { remote.toggleMute() } label: {
                     Label(remote.muted ? "Unmute" : "Mute", systemImage: remote.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                         .font(.system(.headline, design: .rounded))
                         .foregroundStyle(tint)
-                        .frame(maxWidth: .infinity, minHeight: max(40, height * 0.218))
+                        .frame(maxWidth: .infinity, minHeight: max(35, height * 0.20))
                         .background(tint.opacity(0.18), in: Capsule())
                 }
                 .buttonStyle(.plain)

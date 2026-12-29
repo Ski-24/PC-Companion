@@ -50,22 +50,6 @@ export class ToggleAutoHdr extends CommandAction {
 	protected readonly statusKey = "autoHdr" as const;
 }
 
-@action({ UUID: "com.abdulla.pccompanion.toggle-couch-mode" })
-export class ToggleCouchMode extends CommandAction {
-	protected readonly flag = "--toggle-couch-mode";
-	protected readonly label = "COUCH";
-	protected readonly icon = "couch" as const;
-	protected readonly statusKey = "couchMode" as const;
-}
-
-@action({ UUID: "com.abdulla.pccompanion.toggle-morning-mode" })
-export class ToggleMorningMode extends CommandAction {
-	protected readonly flag = "--toggle-morning-mode";
-	protected readonly label = "MORN";
-	protected readonly icon = "morning" as const;
-	protected readonly statusKey = "morningMode" as const;
-}
-
 @action({ UUID: "com.abdulla.pccompanion.dial-brightness" })
 export class DialBrightness extends BrightnessDialAction {
 	protected readonly label = "Brightness";

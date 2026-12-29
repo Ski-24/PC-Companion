@@ -230,6 +230,14 @@ try
     await Status("invalid display value", Change(await Page("display"), "brightness", 101), 400);
     await Status("apply display value", Change(await Page("display"), "brightness", 38), 200);
     Check("correct absolute brightness", source.Value == 38);
+    view = await Page("display");
+    await Status("cannot invent a display", Change(view, "display.1", target:"unlisted"), 409);
+    view = await Page("display");
+    await Status("choose display with a PC choice", Change(view, "display.1", target:"other"), 200);
+    Check("selected display confirmed by host", source.Display == "other");
+    await Status("old monitor grant expires", Change(view, "brightness", 61), 409);
+    await Status("retired mode unavailable", Change(await Page("controls"), "couch"), 409);
+    source.Display = "main";
     await Status("unavailable dim", Change(await Page("display"), "dim", 5), 409);
     await Status("no power via selection", Change(await Page("controls"), "shutdown"), 400);
     Task<HttpResponseMessage> Power(string action, string ticket) => http.PostAsJsonAsync("power", new {action,ticket});
@@ -272,6 +280,22 @@ try
     clients.Revoke(otherDigest);
     Check("revocation releases drag", inputs.SequenceEqual(["down","up","down","up"]));
     await Status("revoked pointer session", http.GetAsync("pad"), 401);
+    var positions = new List<int>();
+    using var reordered = new Trackpad(time, (action, x, y) => { positions.Add(x); return true; });
+    var (_, opening) = reordered.Handle("watch", null, () => true);
+    Check("bounded motion pipeline advertised", opening!.MotionWindow == 3);
+    int Send(int n) => reordered.Handle("watch", new(opening.Ticket, "move", n, 0, n), () => true).Item1;
+    Check("out-of-order moves wait for the gap", Send(3) == 200 && Send(2) == 200 && positions.Count == 0);
+    Check("reject duplicate, oversize window and click past a gap", Send(2) == 409 && Send(4) == 409 &&
+        reordered.Handle("watch", new(opening.Ticket, "click"), () => true).Item1 == 409);
+    Check("all distance delivered in order", Send(1) == 200 && positions.SequenceEqual([1, 2, 3]));
+    Check("old motion cannot replay", Send(1) == 409);
+    Check("barrier consumes the old ticket", reordered.Handle("watch", new(opening.Ticket, "click"), () => true).Item1 == 200 && Send(4) == 409);
+    var (_, interrupted) = reordered.Handle("watch", null, () => true);
+    reordered.Handle("watch", new(interrupted!.Ticket, "move", 9, 0, 2), () => true);
+    time.Advance(2);
+    Check("missing moves expire without replay", reordered.Handle("watch", new(interrupted.Ticket, "move", 7, 0, 1), () => true).Item1 == 409 &&
+        positions.SequenceEqual([1, 2, 3, 0]));
     var held = new List<string>();
     using var exiting = new Trackpad(time, (action, _, _) => { held.Add(action); return true; });
     var (_, session) = exiting.Handle("watch", null, () => true);
@@ -318,7 +342,9 @@ sealed class FakePanel(FakeOutput output) : IPanelSource
     public int Value = 40;
     public int Changes;
     public Task<Panel> Read(string page) => Task.FromResult(page == "display" ?
-        new Panel([new Choice("brightness","Brightness", null, Value, 0, 100, Display)], "Test screen") :
+        new Panel([new Choice("brightness","Brightness", null, Value, 0, 100, Display),
+            new Choice("display.1", "Second", Display == "other", Target:"other")], "Test screen",
+            Iqama: new(true, [new("Fajr", 1800000000)])) :
         new Panel([new Choice("cycle","Switch output", Binding: output.State.Id)]));
     public Task<bool> Apply(Choice item, int? value, Func<bool> current)
     {
@@ -333,6 +359,7 @@ sealed class FakePanel(FakeOutput output) : IPanelSource
                     return true;
                 });
         }
+        if (item.Id == "display.1") Display = item.Target!;
         if (value != null) Value = value.Value;
         Changes++;
         return Task.FromResult(true);

@@ -58,35 +58,6 @@ static class DiagnosticsService
         Item("Executable", () => File.Exists(AppPaths.GopherExe) ? "Extracted" : "Bundled (extracts on first use)");
         Item("Running",    () => GopherManager.IsRunning ? "Yes" : "No");
 
-        Header("Couch Mode");
-        var couch = AppSettings.Current.Couch;
-        Item("Status",  () => couch.Active ? "ON" : "Off");
-        Item("Actions", () =>
-            string.Join(", ", new[]
-            {
-                couch.ToggleGopher  ? "Gopher" : null,
-                couch.ToggleHdr     ? "HDR off" : null,
-                couch.SetBrightness ? "Dim" : null,
-                couch.SwitchAudio   ? "Audio" : null,
-            }.Where(x => x is not null)) is { Length: > 0 } s ? s : "None enabled");
-        Item("Target brightness", () => $"{couch.TargetBrightness}%");
-        Item("Target audio",      () => string.IsNullOrEmpty(couch.TargetAudioLabel) ? "Not set" : couch.TargetAudioLabel);
-        Item("Save state first",  () => couch.SaveStateBeforeApply ? "Yes" : "No");
-
-        Header("Morning Mode");
-        var morning = AppSettings.Current.Morning;
-        Item("Status",  () => morning.Active ? "ON" : "Off");
-        Item("Actions", () =>
-            string.Join(", ", new[]
-            {
-                morning.ManageGopher  ? "Gopher off" : null,
-                morning.ManageHdr     ? "HDR on" : null,
-                morning.ManageAutoHdr ? "Auto HDR on" : null,
-                morning.SwitchAudio   ? "Audio" : null,
-            }.Where(x => x is not null)) is { Length: > 0 } s ? s : "None enabled");
-        Item("Target audio",      () => string.IsNullOrEmpty(morning.TargetAudioLabel) ? "Not set" : morning.TargetAudioLabel);
-        Item("Save state first",  () => morning.SaveStateBeforeApply ? "Yes" : "No");
-
         Header("Prayer");
         var p = AppSettings.Current.Prayer;
         Item("Mode",    () => $"Offline calculation ({p.CalcMethod})");

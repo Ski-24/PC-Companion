@@ -90,7 +90,7 @@ internal partial class WatchWindow : Window
         var next = power ? (previous == Access.Power ? Access.Controls : Access.Power) :
             previous == Access.Volume ? Access.Controls : Access.Volume;
         string description = power ? "request a normal Windows shutdown" :
-            "control media, outputs, scenes, displays, windows and the mouse";
+            "control media, outputs, reminders, displays, windows and the mouse";
         if (next > previous && MessageBox.Show(this, $"Allow {device.Label} to {description}?",
                 "Apple Watch access", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
             return;

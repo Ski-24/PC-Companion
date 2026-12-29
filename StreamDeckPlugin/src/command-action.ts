@@ -30,8 +30,6 @@ export type PcStatus = {
 	gopher?: boolean;
 	hdr?: boolean;
 	autoHdr?: boolean | null;
-	couchMode?: boolean;
-	morningMode?: boolean;
 	audio?: string;
 	audioDeviceIndex?: number;
 	device1?: string;
@@ -104,8 +102,6 @@ function fingerprintButtonStatus(status?: PcStatus): string {
 		gopher: status.gopher,
 		hdr: status.hdr,
 		autoHdr: status.autoHdr,
-		couchMode: status.couchMode,
-		morningMode: status.morningMode,
 		audio: status.audio,
 		audioDeviceIndex: status.audioDeviceIndex,
 		device1: status.device1,
@@ -242,7 +238,7 @@ function normalizeAudio(value: string): string {
 	return value.toLowerCase().replace(/[^a-z0-9]+/g, "");
 }
 
-type IconName = "popup" | "controller" | "headphones" | "hdr" | "autoHdr" | "couch" | "morning" | "prayer";
+type IconName = "popup" | "controller" | "headphones" | "hdr" | "autoHdr" | "prayer";
 type IconTone = "on" | "off" | "neutral" | "unknown" | "pending" | "audioOne" | "audioTwo" | "prayer";
 type IconState = { tone: IconTone; stateText: string; detailText: string };
 
@@ -309,14 +305,6 @@ function iconSvg(icon: IconName, accent: string, dim: string): string {
 			return `<circle cx="72" cy="56" r="23" fill="${dim}" stroke="${accent}" stroke-width="6"/>
 				<text x="72" y="66" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="900" fill="${accent}">A</text>
 				<text x="72" y="105" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="23" font-weight="900" fill="${accent}">HDR</text>`;
-		case "couch":
-			return `<path d="M35 66h74a14 14 0 0 1 14 14v25H21V80a14 14 0 0 1 14-14Z" fill="${dim}" stroke="${accent}" stroke-width="8" stroke-linejoin="round"/>
-				<path d="M42 46h60a13 13 0 0 1 13 13v20H29V59a13 13 0 0 1 13-13Z" fill="${dim}" stroke="${accent}" stroke-width="8" stroke-linejoin="round"/>
-				<path d="M34 108v10M110 108v10" stroke="${accent}" stroke-width="7" stroke-linecap="round"/>`;
-		case "morning":
-			return `<path d="M40 99A34 34 0 1 1 104 99Z" fill="${dim}" stroke="${accent}" stroke-width="7" stroke-linejoin="round"/>
-				<path d="M20 99h104M40 113h64" stroke="${accent}" stroke-width="7" stroke-linecap="round"/>
-				<path d="M72 50V38M56 54L51 43M88 54L93 43M43 64L34 56M101 64L110 56M35 78L24 75M109 78L120 75" stroke="${accent}" stroke-width="6" stroke-linecap="round"/>`;
 		case "prayer":
 			return `<path d="M34 101V57h13v44M97 101V57h13v44M46 101V72c0-15 12-27 26-27s26 12 26 27v29" fill="${dim}" stroke="${accent}" stroke-width="7" stroke-linejoin="round"/>
 				<path d="M57 101V77a15 15 0 0 1 30 0v24" fill="#171C24" stroke="${accent}" stroke-width="6" stroke-linejoin="round"/>

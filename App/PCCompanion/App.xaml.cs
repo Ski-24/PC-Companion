@@ -32,8 +32,6 @@ public partial class App
                 case "--switch-audio":
                 case "--toggle-hdr":
                 case "--toggle-auto-hdr":
-                case "--toggle-couch-mode":
-                case "--toggle-morning-mode":
                     return a.ToLowerInvariant();
             }
 

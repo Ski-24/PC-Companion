@@ -154,7 +154,7 @@ static class AudioManager
     }
 
     // Current default render endpoint as (Id, FriendlyName). Lets the UI match by name
-    // when a saved endpoint ID has gone stale (reconnect / driver update / Couch switch).
+    // when a saved endpoint ID has gone stale (reconnect / driver update).
     public static (string Id, string Name) GetCurrentDefault()
     {
         try
@@ -215,8 +215,7 @@ static class AudioManager
         return list;
     }
 
-    // Public, exception-safe wrapper used by Couch Mode to set a specific endpoint
-    // (and restore the previous one). Returns true if the default actually changed to it.
+    // Verify the Windows default after switching.
     public static bool TrySetDefault(string deviceId)
     {
         if (string.IsNullOrEmpty(deviceId)) return false;
@@ -224,37 +223,6 @@ static class AudioManager
         catch (Exception ex) { Logger.Log($"TrySetDefault: {ex.Message}"); return false; }
         Thread.Sleep(120);
         return GetCurrentDefaultId() == deviceId;
-    }
-
-    // Switches the default render endpoint to a target identified by a saved ID and/or a
-    // friendly label, healing a stale saved ID by matching the active device list by
-    // normalized name — the same resilience SwitchToNext has. Scenes (Couch/Morning) store
-    // a TargetAudioId that can go stale across reconnects/driver updates/USB-instance
-    // renumbering, which made the plain-ID TrySetDefault throw and the scene silently fail.
-    // Returns the endpoint ID that actually became default, or null if none worked.
-    public static string? TrySetDefaultByIdOrName(string savedId, string label)
-    {
-        var devices = GetRenderDevices();
-
-        // Candidate order: live saved ID, exact/renumbered name, then a compatible
-        // main-stereo endpoint exposed under a new driver role name.
-        var candidates = AudioCycle.ActiveCandidates(savedId, label, devices);
-
-        if (candidates.Count == 0)
-        {
-            Logger.Log($"TrySetDefaultByIdOrName: no candidate for '{label}' [{Trunc(savedId)}]");
-            return null;
-        }
-
-        Logger.Log($"TrySetDefaultByIdOrName: → '{label}' ({candidates.Count} candidate(s))");
-        foreach (var id in candidates)
-        {
-            try { SetDefault(id); } catch (Exception ex) { Logger.Log($"  [{Trunc(id)}] threw: {ex.Message}"); continue; }
-            Thread.Sleep(120);
-            if (GetCurrentDefaultId() == id) { Logger.Log($"TrySetDefaultByIdOrName: switched to {label}"); return id; }
-        }
-        Logger.Log($"TrySetDefaultByIdOrName: no working endpoint for '{label}'");
-        return null;
     }
 
     private static void SetDefault(string deviceId)

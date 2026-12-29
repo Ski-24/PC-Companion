@@ -13,10 +13,17 @@ import Foundation
     private var panelTicket = ""
     private var challenge: String?
     private var padTicket = ""
+    var motionWindow = 3
+    private var requests = 0
+    private(set) var maxConcurrent = 0
+    private let nextIqama = Int64(Date().timeIntervalSince1970) + 720
     private(set) var events: [PadEvent] = []
     private(set) var simulatedShutdowns = 0
 
     func exchange(_ route: String, _ body: Data?) async throws -> Data {
+        requests += 1
+        maxConcurrent = max(maxConcurrent, requests)
+        defer { requests -= 1 }
         try await Task.sleep(for: .milliseconds(35))
         guard online else { throw RemoteError.offline }
         let decoder = JSONDecoder(), encoder = JSONEncoder()
@@ -25,9 +32,9 @@ import Foundation
                 let event = try decoder.decode(PadEvent.self, from: body)
                 guard event.ticket == padTicket else { throw PanelError.stale }
                 if event.action != "keep" { events.append(event) }
-            }
-            padTicket = UUID().uuidString
-            return try encoder.encode(Receipt(ticket: padTicket))
+                if event.sequence == nil { padTicket = UUID().uuidString }
+            } else { padTicket = UUID().uuidString }
+            return try encoder.encode(Receipt(ticket: padTicket, motionWindow: motionWindow))
         }
         if route == "power", let body {
             let req = try decoder.decode(PowerRequest.self, from: body)
@@ -45,6 +52,10 @@ import Foundation
             guard command.ticket == panelTicket else { throw PanelError.stale }
             switch command.id {
             case "cycle": swap()
+            case "display.0", "display.1":
+                guard let target = command.target else { throw PanelError.stale }
+                displayID = target
+                brightness = target == "B" ? 29 : 45
             case "brightness": brightness = command.value ?? brightness
             case "sdr": balance = command.value ?? balance
             case "dim": dim = command.value ?? dim
@@ -59,7 +70,9 @@ import Foundation
             Choice(id: id, label: label, on: state[id] == true)
         }
         if page == "display" {
-            items = [toggle("hdr", "HDR")]
+            items = [Choice(id: "display.0", label: "Desk display", on: displayID == "A", target: "A"),
+                     Choice(id: "display.1", label: "Second display", on: displayID == "B", target: "B"),
+                     toggle("hdr", "HDR")]
             if state["hdr"] == true {
                 items += [toggle("autoHdr", "Global Auto HDR"),
                           Choice(id:"sdr", label:"SDR balance", value: balance, min:30, max:60, target:displayID)]
@@ -73,11 +86,12 @@ import Foundation
             items = [Choice(id:"cycle",label:"Switch output"), Choice(id:"previous",label:"Previous"),
                      state["play"] == true ? Choice(id:"pause",label:"Pause") : Choice(id:"play",label:"Play"),
                      Choice(id:"next",label:"Next"), toggle("controller","Controller to mouse"),
-                     toggle("couch","Couch"), toggle("morning","Morning"),
+                     Choice(id:"seekBack",label:"Back 10 seconds"), Choice(id:"seekForward",label:"Forward 10 seconds"),
                      Choice(id:"pad",label:"Trackpad"), Choice(id:"shutdown",label:"Shut Down PC")]
         }
-        return try encoder.encode(Panel(items:items, display:"Simulated display", prayer:"Simulated prayer",
-                                        countdown:"12 min", ticket:panelTicket))
+        return try encoder.encode(Panel(items:items, display:displayID == "A" ? "Desk display" : "Second display", prayer:"Simulated prayer",
+                                        countdown:"12 min", ticket:panelTicket,
+                                        iqama: IqamaPlan(enabled: true, times: [.init(name: "Demo", at: nextIqama)])))
     }
 
     private var alternate = false

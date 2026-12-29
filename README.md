@@ -54,8 +54,7 @@ Every card has an in-app **( ? ) Help** button; the descriptions below mirror it
   - With multiple displays connected in Extend mode, use the display picker to control
     one monitor at a time. Brightness, HDR, SDR Balance, and the corresponding Stream Deck
     controls follow that selection. SDR Balance is saved separately for each monitor.
-  - **Auto HDR** applies across Windows. Couch and Morning modes start on the primary display
-    and restore display settings on the same monitor.
+  - **Auto HDR** applies across Windows.
   - **Display Brightness** drives your monitor over **DDC/CI**. If it doesn't work: enable
     DDC/CI in the monitor's own menu, turn **Eco Mode** off, and try disabling
     G-Sync/FreeSync/VRR or ELMB/ULMB motion-blur reduction. Some docks/adapters block
@@ -84,15 +83,9 @@ Every card has an in-app **( ? ) Help** button; the descriptions below mirror it
   previews. Adding it back restores your sound preference. The Stream Deck countdown
   continues when the card is hidden.
 
-- **Couch / Morning modes** — two configurable one-tap "scenes" that batch several actions
-  and restore them on toggle-off (e.g. **Couch**: Gopher on, HDR off, dim brightness, switch
-  audio; **Morning**: the wake-up counterpart). They're mutually exclusive, and each button
-  stays in a dimmed **"Setup"** state until you configure it in **Settings**.
-
 The popup anchors to the bottom-right of the current monitor's work area and scrolls
 internally on small / high-DPI displays. Everything is configured in the popup's own
-collapsible **Settings** — audio devices, theme, prayer location/method, display toggles,
-and the Couch/Morning scenes:
+collapsible **Settings** — audio devices, theme, prayer location, method and display toggles.
 
 <p align="center">
   <img src="docs/screenshots/settings-overview.png" alt="Settings menu" height="800">
@@ -109,7 +102,9 @@ and choose **Allow controls and trackpad** for output switching, playback, displ
 controls, shortcuts, window moves and a touch surface. Shutdown has a separate
 permission and confirmation.
 
-Install PC Companion 1.0.38 or newer on Windows. The watch-only app is built separately in Xcode from the Watch folder.
+Use **Switch output** below the current speaker name and tap the display name to choose a monitor. The playback pad adjusts master volume and seeks ten seconds where supported. On **Shortcuts**, enable **Iqama alerts** to schedule reminders from the PC prayer times. The Windows Prayer card and Iqama sound must be enabled. Open the Watch app daily to refresh times. Power has its own page.
+
+Install PC Companion 1.0.39 or newer on Windows. The watch-only app is built separately in Xcode from the Watch folder.
 See the [setup and hardware test guide](docs/APPLE_WATCH_HANDOFF.md) and
 [protocol, reuse decisions and test commands](docs/APPLE_WATCH_CHECKS.md).
 
@@ -148,14 +143,14 @@ default (it asks before removing your config or any Stream Deck files it install
 
 The optional plugin is a **controller layer** — it doesn't replace the app; it calls the
 installed `PCCompanion.exe` so the app remains the single backend that actually does the
-work (HDR, audio, Gopher360, modes…). Keys show live status read from the app.
+work (HDR, audio, Gopher360…). Keys show live status read from the app.
 
 <p align="center">
   <img src="docs/screenshots/streamdeck.png" alt="PC Companion actions on a Stream Deck" width="430">
 </p>
 
 - **Keypad actions:** Show Popup, Move All Apps, Move Apps, Bring Apps Back, Toggle Gopher360 (Controller to Mouse card), Switch Audio, Prayer, Toggle HDR,
-  Toggle Auto HDR, Toggle Couch Mode, Toggle Morning Mode
+  Toggle Auto HDR
 - **Stream Deck + dials:** Display Brightness, SDR Balance, Dim (software dim below the
   hardware floor; rotate to set 0–100%, push to open the popup)
 

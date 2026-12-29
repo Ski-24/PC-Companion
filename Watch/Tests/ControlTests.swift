@@ -106,4 +106,43 @@ final class ControlTests: XCTestCase {
         try await until { deck.sent }
         XCTAssertEqual(pc.simulatedShutdowns, 1)
     }
+
+    func testIqamaPlanUsesExactPCInstantsAndDropsPastOrDuplicateAlerts() {
+        let now = Date(timeIntervalSince1970: 1000)
+        let plan = IqamaPlan(enabled: true, times: [
+            .init(name: "Past", at: 999), .init(name: "Morning", at: 1001),
+            .init(name: "Morning", at: 1001), .init(name: "Later", at: 5250),
+            .init(name: "Too far", at: 1_000_000)])
+        XCTAssertEqual(plan.upcoming(now: now).map(\.id), ["iqama.1001", "iqama.5250"])
+        XCTAssertTrue(IqamaPlan(enabled: false, times: plan.times).upcoming(now: now).isEmpty)
+    }
+
+    @MainActor func testMotionPipelineAndLegacyFallback() async throws {
+        for depth in [1, 3] {
+            let pc = SimulatedPC(), client = PadClient()
+            pc.motionWindow = depth
+            client.start(pc)
+            try await until { client.ready }
+            for _ in 0..<20 { client.move(2, -1, gain: 2) }
+            client.send("click")
+            try await until { pc.events.last?.action == "click" }
+            XCTAssertEqual(pc.maxConcurrent, depth)
+            XCTAssertEqual(pc.events.reduce(0) { $0 + $1.x }, 80)
+            XCTAssertEqual(pc.events.reduce(0) { $0 + $1.y }, -40)
+            XCTAssertEqual(pc.events.filter { $0.action == "click" }.count, 1)
+            client.stop()
+        }
+    }
+
+    @MainActor func testDisplayPickerConfirmsSelectedMonitor() async throws {
+        let deck = Deck(), pc = SimulatedPC()
+        deck.open(pc, "display")
+        try await until { deck.panel != nil }
+        deck.perform("display.1")
+        try await until { !deck.busy }
+        XCTAssertEqual(deck.panel?.item("brightness")?.target, "B")
+        XCTAssertEqual(deck.panel?.item("brightness")?.value, 29)
+        XCTAssertEqual(deck.panel?.item("display.1")?.on, true)
+        XCTAssertNil(deck.selected)
+    }
 }

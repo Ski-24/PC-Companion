@@ -1,6 +1,6 @@
 namespace PCCompanion.Watch;
 
-internal sealed record PadEvent(string Ticket, string Action, int X = 0, int Y = 0);
+internal sealed record PadEvent(string Ticket, string Action, int X = 0, int Y = 0, int? Sequence = null);
 
 internal sealed class Trackpad : IDisposable
 {
@@ -13,6 +13,9 @@ internal sealed class Trackpad : IDisposable
     private long _last;
     private bool _held;
     private bool _stopped;
+    private const int MotionWindow = 3;
+    private int _next = 1;
+    private readonly Dictionary<int, PadEvent> _pending = new();
 
     public Trackpad(TimeProvider clock, Func<string, int, int, bool> send)
     {
@@ -32,6 +35,7 @@ internal sealed class Trackpad : IDisposable
     {
         if (_held) _held = !_send("up", 0, 0);
         _ticket = null;
+        _pending.Clear();
         if (!_held) _owner = null;
     }
 
@@ -56,10 +60,26 @@ internal sealed class Trackpad : IDisposable
             else
             {
                 if (_owner != client || _ticket == null || _ticket != input.Ticket) return (409, null);
-                var (ticket, action, x, y) = input;
+                var (_, action, x, y, sequence) = input;
                 if (x is < -2048 or > 2048 || y is < -2048 or > 2048 ||
                     (action != "move" && x != 0) || (action is not ("move" or "scroll") && y != 0))
                     return (400, null);
+                // Optional motion pipelining. Receipts may arrive out of order.
+                // Each (ticket, sequence) is consumed once and clicks are barriers.
+                if (sequence is int seq)
+                {
+                    if (action != "move") return (400, null);
+                    if (seq < _next || seq - _next >= MotionWindow || !_pending.TryAdd(seq, input))
+                        return (409, null);
+                    while (_pending.Remove(_next, out var delta))
+                    {
+                        if (!_send("move", delta.X, delta.Y)) { Release(); return (503, null); }
+                        _next++;
+                        _last = _clock.GetTimestamp();
+                    }
+                    return (200, new(_ticket, MotionWindow));
+                }
+                if (_pending.Count > 0 && action != "close") return (409, null);
                 switch (action)
                 {
                     case "close": Release(); return (204, null);
@@ -75,7 +95,8 @@ internal sealed class Trackpad : IDisposable
             }
             _last = _clock.GetTimestamp();
             _ticket = Guid.NewGuid().ToString("N");
-            return (200, new(_ticket));
+            _next = 1;
+            return (200, new(_ticket, MotionWindow));
         }
     }
 

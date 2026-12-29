@@ -3,15 +3,28 @@ using PCCompanion.Watch;
 
 namespace PCCompanion;
 
-// Keep UI-owned selections and scene state on the dispatcher. DDC, media and
+// Keep UI-owned selections on the dispatcher. DDC, media and
 // window enumeration run on the requesting worker, only for the visible page.
 public partial class PopupWindow : IPanelSource
 {
     private int _watchDisplayRevision;
-    private bool DisplayBusy => _brightnessSetInProgress || _sdrSetInProgress || _sceneInProgress ||
+    private bool DisplayBusy => _brightnessSetInProgress || _sdrSetInProgress ||
         _hdrToggleInProgress || _brightnessCapturing || _sdrCapturing || _dimCapturing;
 
     async Task<Panel> IPanelSource.Read(string page)
+    {
+        var panel = await ReadPage(page);
+        return await Dispatcher.InvokeAsync(() =>
+        {
+            bool enabled = PrayerAlarm.Volume(AppSettings.Current) > 0;
+            var times = enabled && _prayerModule != null
+                ? _prayerModule.UpcomingIqamas().Select(p => new IqamaTime(p.Name, p.At)).ToArray()
+                : Array.Empty<IqamaTime>();
+            return panel with { Iqama = new(enabled, times) };
+        });
+    }
+
+    private async Task<Panel> ReadPage(string page)
     {
         if (page == "display") return await WatchDisplay();
         if (page == "windows") return WatchWindows();
@@ -25,10 +38,6 @@ public partial class PopupWindow : IPanelSource
             if (AudioManager.ConfiguredSlots(settings).Count >= 2 && !_audioSwitchInProgress)
                 items.Add(new("cycle", "Switch output", Binding: output));
             items.Add(new("controller", "Controller to mouse", ControllerControlsEnabled));
-            if (settings.Couch.Configured && !_sceneInProgress)
-                items.Add(new("couch", "Couch", settings.Couch.Active, Target: settings.SelectedDisplayId));
-            if (settings.Morning.Configured && !_sceneInProgress)
-                items.Add(new("morning", "Morning", settings.Morning.Active, Target: settings.SelectedDisplayId));
             return new Panel(items.ToArray(), Prayer: _latestPrayerStatus, Countdown: _latestPrayerCountdown);
         });
     }
@@ -36,7 +45,12 @@ public partial class PopupWindow : IPanelSource
     private async Task<Panel> WatchDisplay()
     {
         var (id, revision) = await Dispatcher.InvokeAsync(() => (_display?.Id, _watchDisplayRevision));
-        if (id == null || HdrDetector.Find(id) is not { CanAddress: true } monitor) return new([]);
+        var monitors = HdrDetector.GetMonitors();
+        var monitor = monitors.Find(m => m.Id == id);
+        string binding = revision.ToString();
+        var items = monitors.Where(m => m.CanAddress)
+            .Select((m, i) => new Choice($"display.{i}", m.Label, m.Id == id, Target: m.Id, Binding: binding)).ToList();
+        if (monitor is not { CanAddress: true }) return new(items.ToArray(), monitor?.Label);
         var hdr = HdrDetector.GetAdvancedColorState(monitor);
         var auto = hdr.Enabled ? AutoHdrService.GetState() : AutoHdrService.State.Unknown;
         int brightness = hdr.Enabled ? -1 : BrightnessService.Get(monitor);
@@ -45,8 +59,6 @@ public partial class PopupWindow : IPanelSource
             if (revision != _watchDisplayRevision || _display?.Id != id || DisplayBusy)
                 return new Panel([], monitor.Label);
             var settings = AppSettings.Current;
-            string binding = revision.ToString();
-            List<Choice> items = [];
             if (hdr.Supported) items.Add(new("hdr", "HDR", hdr.Enabled, Target: id, Binding: binding));
             if (hdr.Enabled && settings.AutoHdrEnabled && auto != AutoHdrService.State.Unknown)
                 items.Add(new("autoHdr", "Global Auto HDR", auto == AutoHdrService.State.On, Target: id, Binding: binding));
@@ -84,14 +96,14 @@ public partial class PopupWindow : IPanelSource
 
     async Task<bool> IPanelSource.Apply(Choice item, int? value, Func<bool> current)
     {
-        if (item.Id is "play" or "pause" or "previous" or "next") return await MediaSession.Apply(item, current);
+        if (item.Id is "play" or "pause" or "previous" or "next" or "seekBack" or "seekForward") return await MediaSession.Apply(item, current);
         if (!current()) return false;
         if (item.Id is "moveAll" or "returnAll" || item.Id.StartsWith("move.") || item.Id.StartsWith("return."))
             return await WatchMove(item, current);
 
         return await Dispatcher.InvokeAsync(async () =>
         {
-            if (!current() || _actionInProgress || _editMode || _sceneInProgress) return false;
+            if (!current() || _actionInProgress || _editMode) return false;
             var settings = AppSettings.Current;
             switch (item.Id)
             {
@@ -102,19 +114,16 @@ public partial class PopupWindow : IPanelSource
                 case "controller" when ControllerControlsEnabled == item.On:
                     DoToggleGopher();
                     return ControllerControlsEnabled != item.On;
-                case "couch" when settings.Couch.Configured && settings.Couch.Active == item.On &&
-                    item.Target == settings.SelectedDisplayId && !DisplayBusy:
-                    await RunCouchToggle(() => current() && AppSettings.Current.Couch.Active == item.On &&
-                        item.Target == AppSettings.Current.SelectedDisplayId);
-                    return AppSettings.Current.Couch.Active != item.On;
-                case "morning" when settings.Morning.Configured && settings.Morning.Active == item.On &&
-                    item.Target == settings.SelectedDisplayId && !DisplayBusy:
-                    await RunMorningToggle(() => current() && AppSettings.Current.Morning.Active == item.On &&
-                        item.Target == AppSettings.Current.SelectedDisplayId);
-                    return AppSettings.Current.Morning.Active != item.On;
             }
-            if (DisplayBusy || _display is not { CanAddress: true } display ||
-                display.Id != item.Target || item.Binding != _watchDisplayRevision.ToString()) return false;
+            if (DisplayBusy || item.Binding != _watchDisplayRevision.ToString()) return false;
+            if (item.Id.StartsWith("display.", StringComparison.Ordinal))
+            {
+                if (item.On != false || item.Target == null ||
+                    !_monitors.Any(m => m.CanAddress && m.Id == item.Target)) return false;
+                SelectDisplay(item.Target);
+                return _display?.Id == item.Target;
+            }
+            if (_display is not { CanAddress: true } display || display.Id != item.Target) return false;
             switch (item.Id)
             {
                 case "hdr" when HdrDetector.IsEnabled(display) == item.On: await DoToggleHdr(); break;

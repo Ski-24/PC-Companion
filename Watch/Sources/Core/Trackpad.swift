@@ -4,6 +4,7 @@ import Observation
 struct PadEvent: Codable {
     let ticket, action: String
     let x, y: Int
+    var sequence: Int?
 }
 
 struct MotionQueue {
@@ -12,6 +13,7 @@ struct MotionQueue {
         var x: Int = 0, y: Int = 0
     }
     private var events: [Event] = []
+    var startsWithMove: Bool { events.first?.action == "move" }
     var empty: Bool { events.isEmpty }
 
     // Sum adjacent relative deltas. Never merge movement through a click.
@@ -48,6 +50,9 @@ struct MotionQueue {
     @ObservationIgnored private var heartbeat: Task<Void, Never>?
     @ObservationIgnored private var epoch = 0
     @ObservationIgnored private var last = ContinuousClock.now
+    @ObservationIgnored private var motion: [Int: Task<Void, Never>] = [:]
+    @ObservationIgnored private var window = 1
+    @ObservationIgnored private var next = 1
     @ObservationIgnored private var rx = 0.0
     @ObservationIgnored private var ry = 0.0
 
@@ -60,7 +65,7 @@ struct MotionQueue {
             do {
                 let data = try await client.exchange("pad", nil)
                 guard current == epoch else { return }
-                ticket = try JSONDecoder().decode(Receipt.self, from: data).ticket
+                accept(try JSONDecoder().decode(Receipt.self, from: data))
                 last = .now
                 ready = true
                 worker = nil
@@ -69,7 +74,7 @@ struct MotionQueue {
                         do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
                         guard current == epoch else { return }
                         if last.duration(to: .now) > .milliseconds(950) { interrupt(); return }
-                        if worker == nil { send("keep") }
+                        if worker == nil && motion.isEmpty && last.duration(to: .now) > .milliseconds(250) { send("keep") }
                     }
                 }
             } catch { if epoch == current { interrupt(error) } }
@@ -87,25 +92,63 @@ struct MotionQueue {
     }
 
     func send(_ action: String, x: Int = 0, y: Int = 0) {
-        guard ready, let link else { return }
+        guard ready else { return }
         guard last.duration(to: .now) < .milliseconds(950), queue.append(.init(action: action, x: x, y: y))
         else { interrupt(); return }
         if action == "down" || action == "up" { dragging = action == "down" }
-        guard worker == nil else { return }
+        pump()
+    }
+
+    private func accept(_ receipt: Receipt) {
+        ticket = receipt.ticket
+        next = 1
+        window = min(3, max(1, receipt.motionWindow ?? 1))
+    }
+
+    private func pump() {
+        guard ready, worker == nil, let link, let token = ticket else { return }
         let current = epoch
+        // New PCs accept a bounded number of independent moves. Older ones
+        // continue to use one rotating receipt per event.
+        while window > 1 && queue.startsWithMove {
+            if let oldest = motion.keys.min(), next - oldest >= window { return }
+            guard let e = queue.pop() else { break }
+            let seq = next
+            next += 1
+            let event = PadEvent(ticket: token, action: e.action, x: e.x, y: e.y, sequence: seq)
+            motion[seq] = Task {
+                do {
+                    let receipt = try await exchange(event, link)
+                    guard current == epoch else { return }
+                    guard receipt.ticket == token else { throw PanelError.stale }
+                    motion[seq] = nil
+                    last = .now
+                    pump()
+                } catch { if current == epoch { interrupt(error) } }
+            }
+        }
+        // Never let a button, wheel or keep-alive pass an unconfirmed move.
+        guard motion.isEmpty, let e = queue.pop() else { return }
+        let event = PadEvent(ticket: token, action: e.action, x: e.x, y: e.y)
         worker = Task {
             do {
-                while epoch == current, let token = ticket, let event = queue.pop() {
-                    let input = PadEvent(ticket: token, action: event.action, x: event.x, y: event.y)
-                    let data = try await link.exchange("pad", JSONEncoder().encode(input))
-                    guard epoch == current else { return }
-                    ticket = try JSONDecoder().decode(Receipt.self, from: data).ticket
-                    guard last.duration(to: .now) < .milliseconds(950) else { interrupt(); return }
-                    last = .now
-                }
-                if epoch == current { worker = nil }
+                let receipt = try await exchange(event, link)
+                guard current == epoch else { return }
+                guard receipt.ticket != token else { throw PanelError.stale }
+                accept(receipt)
+                last = .now
+                worker = nil
+                pump()
             } catch { if current == epoch { interrupt(error) } }
         }
+    }
+
+    private func exchange(_ event: PadEvent, _ link: ControlLink) async throws -> Receipt {
+        try Task.checkCancellation()
+        let start = ContinuousClock.now
+        let data = try await link.exchange("pad", JSONEncoder().encode(event))
+        guard start.duration(to: .now) < .milliseconds(950) else { throw RemoteError.offline }
+        return try JSONDecoder().decode(Receipt.self, from: data)
     }
 
     private func interrupt(_ error: Error = RemoteError.offline) {
@@ -117,6 +160,8 @@ struct MotionQueue {
         epoch += 1
         heartbeat?.cancel()
         worker?.cancel()
+        for task in motion.values { task.cancel() }
+        motion.removeAll()
         worker = nil
         heartbeat = nil
         ready = false

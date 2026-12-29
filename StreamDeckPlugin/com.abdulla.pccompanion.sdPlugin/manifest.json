@@ -206,34 +206,6 @@
 			"Encoder": {
 				"layout": "$B1"
 			}
-		},
-		{
-			"Name": "Toggle Couch Mode",
-			"UUID": "com.abdulla.pccompanion.toggle-couch-mode",
-			"Icon": "imgs/actions/toggle-couch-mode/icon",
-			"Tooltip": "Toggle couch mode",
-			"Controllers": ["Keypad"],
-			"PropertyInspectorPath": "ui/exe-path.html",
-			"States": [
-				{
-					"Image": "imgs/actions/toggle-couch-mode/key",
-					"TitleAlignment": "bottom"
-				}
-			]
-		},
-		{
-			"Name": "Toggle Morning Mode",
-			"UUID": "com.abdulla.pccompanion.toggle-morning-mode",
-			"Icon": "imgs/actions/toggle-morning-mode/icon",
-			"Tooltip": "Toggle morning mode",
-			"Controllers": ["Keypad"],
-			"PropertyInspectorPath": "ui/exe-path.html",
-			"States": [
-				{
-					"Image": "imgs/actions/toggle-morning-mode/key",
-					"TitleAlignment": "bottom"
-				}
-			]
 		}
 	]
 }

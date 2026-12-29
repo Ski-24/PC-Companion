@@ -18,7 +18,7 @@ static class GopherManager
             Launch(EnsureExtracted());
     }
 
-    // Drives Gopher360 to a specific state (used by Couch Mode apply/restore).
+    // Drives Gopher360 to a specific state.
     // No-op if already in the requested state — avoids needless process churn.
     public static void EnsureRunning(bool on)
     {

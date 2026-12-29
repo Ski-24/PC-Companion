@@ -51,4 +51,17 @@ Check("waking during current prayer skips earlier ones",
     PrayerAlarm.DuePrayer(day, at.Date.AddHours(5), after)?.Name == "Dhuhr");
 Check("date rollover does not replay past alarms", PrayerAlarm.DuePrayer(day, before.AddDays(-1), after) is null);
 
+var zone = TimeZoneInfo.CreateCustomTimeZone("Fixture", TimeSpan.FromHours(3), "Fixture", "Fixture");
+day.Date = "2026-01-10";
+var tomorrow = new PrayerDailyData { Date = "2026-01-11", Prayers = [
+    new() { Name = "Fajr", Iqama = "05:10" }, new() { Name = "Invalid", Iqama = "unknown" }
+] };
+var reference = new DateTimeOffset(2026, 1, 10, 8, 0, 0, TimeSpan.Zero);
+var upcoming = PrayerAlarm.Upcoming(reference, zone, null, day, day, tomorrow).ToArray();
+Check("Watch schedule skips past, missing, invalid and duplicate entries", upcoming.Length == 2);
+Check("Watch and Windows use the same prayer location", upcoming[0].Name == "Dhuhr" &&
+    upcoming[0].At == reference.AddMinutes(75).ToUnixTimeSeconds());
+Check("Watch receives tomorrow's local prayer across midnight", upcoming[1].At == reference.AddMinutes(1090).ToUnixTimeSeconds());
+Check("no replay at the boundary", !PrayerAlarm.Upcoming(reference.AddMinutes(75), zone, day).Any());
+
 Console.WriteLine($"{passed} prayer alarm tests passed.");

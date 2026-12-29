@@ -82,6 +82,14 @@ try
     Check("existing migrations still run", AppSettings.Current.Theme == "Forest" &&
         !AppSettings.Current.Prayer.PlayIqamaSound);
 
+    File.WriteAllText(file, """{"SettingsVersion":2,"Theme":"Purple","Couch":{"Configured":true},"Morning":{"Active":true}}""");
+    AppSettings.Invalidate();
+    var migrated = AppSettings.Current;
+    migrated.Save();
+    Check("retired preferences survive a round trip without loading actions",
+        migrated.Theme == "Purple" && File.ReadAllText(file).Contains("Configured") &&
+        typeof(AppSettings).GetProperty("Morning") == null && typeof(AppSettings).GetProperty("Couch") == null);
+
     if (OperatingSystem.IsWindows())
     {
         var valid = File.ReadAllBytes(file);

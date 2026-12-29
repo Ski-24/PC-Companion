@@ -82,6 +82,7 @@ struct PadButtonStyle: ButtonStyle {
         configuration.label
             .font(.system(size: 15, weight: .semibold, design: .rounded))
             .lineLimit(1).minimumScaleFactor(0.75)
+            .padding(.horizontal, 6)
             .frame(maxWidth: .infinity, minHeight: 36)
             .background(Color.white.opacity(configuration.isPressed ? 0.32 : 0.15), in: Capsule())
             .contentShape(Capsule())
