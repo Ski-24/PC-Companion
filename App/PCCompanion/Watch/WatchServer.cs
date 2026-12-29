@@ -93,7 +93,7 @@ internal sealed class WatchServer(Pairings clients, AudioControl control, Func<I
             }
             string path = request.Path.Value ?? "";
             bool extra = panel != null && (post ? path is "/v1/control" or "/v1/power" or "/v1/pad" :
-                path is "/v1/controls" or "/v1/display" or "/v1/windows" or "/v1/pad");
+                path is "/v1/controls" or "/v1/display" or "/v1/windows" or "/v1/settings" or "/v1/pad");
             if ((!extra && path != "/v1/audio") || (!post && request.Method != "GET"))
             {
                 response.StatusCode = 404;

@@ -1685,13 +1685,7 @@ public partial class PopupWindow : Window
                 volSlider.ValueChanged += (_, ev) => volLabel.Text = $"{(int)ev.NewValue}%";
                 // Persist + preview on release rather than on every drag tick.
                 volSlider.PreviewMouseLeftButtonUp += (_, _) =>
-                {
-                    var cfg = AppSettings.Current;
-                    cfg.Prayer.IqamaVolume = volSlider.Value / 100.0;
-                    cfg.Save();
-                    AppSettings.Invalidate();
-                    IqamaSound.Play(PrayerAlarm.Volume(AppSettings.Current));
-                };
+                    SetIqamaVolume((int)Math.Round(volSlider.Value), preview: true);
                 Add(volSlider);
                 Add(volLabel);
                 y += 38;
@@ -1889,6 +1883,7 @@ public partial class PopupWindow : Window
 
     private void RefreshSettingsPanel()
     {
+        if (!_settingsExpanded) return;
         BuildSettingsPanel();
         PopulateDropButtons();
         UpdatePrayerBtnStates();
@@ -2139,6 +2134,15 @@ public partial class PopupWindow : Window
     }
 
     // Sound changes don't require a new online fetch or a second timer.
+    private static void SetIqamaVolume(int percent, bool preview)
+    {
+        var cfg = AppSettings.Current;
+        cfg.Prayer.IqamaVolume = percent / 100.0;
+        cfg.Save();
+        AppSettings.Invalidate();
+        if (preview) IqamaSound.Play(PrayerAlarm.Volume(AppSettings.Current));
+    }
+
     private void ToggleIqamaSound()
     {
         var cfg = AppSettings.Current;
@@ -2148,7 +2152,7 @@ public partial class PopupWindow : Window
         _prayerModule?.ResetAlarmClock();
         if (!cfg.Prayer.PlayIqamaSound) IqamaSound.Stop();
         RefreshSettingsPanel();
-        AnimateSettingsHeight(_settingsContentH);
+        if (_settingsExpanded) AnimateSettingsHeight(_settingsContentH);
     }
 
     private void OnPrayerCountrySelect(string countryName)
@@ -2337,6 +2341,11 @@ public partial class PopupWindow : Window
     {
         e.Handled = true;
         if (sender is not FrameworkElement el || el.Tag is not string name) return;
+        SetTheme(name);
+    }
+
+    private void SetTheme(string name)
+    {
         if (!Themes.TryGetValue(name, out var t)) return;
 
         var s = AppSettings.Current;

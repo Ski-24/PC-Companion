@@ -212,11 +212,25 @@ try
     Check("later limit persists", new Pairings(stored, (_, _) => { }, time, grants).Permission(otherDigest) == Access.Volume);
     await Status("volume-only pairing cannot use controls", http.GetAsync("controls"), 403);
     await Status("volume-only pairing cannot move pointer", http.GetAsync("pad"), 403);
+    await Status("volume-only pairing cannot see settings", http.GetAsync("settings"), 403);
     clients.Allow(otherDigest, Access.Controls);
     async Task<Panel> Page(string page) => (await http.GetFromJsonAsync<Panel>(page))!;
     Task<HttpResponseMessage> Change(Panel state, string id, int? value = null, string target = "main") =>
         value == null ? http.PostAsJsonAsync("control", new {state.Ticket, id, target}) :
                         http.PostAsJsonAsync("control", new {state.Ticket, id, value, target});
+    var prefs = await Page("settings");
+    Check("settings choice labels", prefs.Options!["theme"][1] == "Light");
+    await Status("reject unknown setting", Change(prefs, "network", 0), 409);
+    await Status("reject invalid index", Change(await Page("settings"), "theme", 2), 400);
+    await Status("reject unknown revision", Change(await Page("settings"), "theme", 1, "other"), 409);
+    prefs = await Page("settings");
+    source.Theme = 1;
+    await Status("reject stale setting after local change", Change(prefs, "theme", 1), 409);
+    prefs = await Page("settings");
+    await Status("apply issued setting", Change(prefs, "theme", 0), 200);
+    await Status("reject replayed selection", Change(prefs, "theme", 1), 409);
+    Check("next read reflects fresh setting", (await Page("settings")).Items.Single().Value == 0);
+
     Check("windowed player accepts additional layout classes", VideoPlayer.IsPlayerRoot("movie_player", "") &&
         VideoPlayer.IsPlayerRoot("", "html5-video-player ytp-large-width-mode playing-mode") &&
         !VideoPlayer.IsPlayerRoot("page", "not-html5-video-player"));
@@ -426,7 +440,10 @@ sealed class FakePanel(FakeOutput output) : IPanelSource
     public int Changes;
     public string? Focus = "video";
     public int Player = 50;
-    public Task<Panel> Read(string page) => Task.FromResult(page == "display" ?
+    public int Theme;
+    public Task<Panel> Read(string page) => Task.FromResult(page == "settings" ?
+        new Panel([new("theme", "Theme", null, Theme, 0, 1, "main")],
+            Options: new() { ["theme"] = ["Ocean", "Light"] }) : page == "display" ?
         new Panel([new Choice("brightness","Brightness", null, Value, 0, 100, Display),
             new Choice("display.1", "Second", Display == "other", Target:"other")], "Test screen",
             Iqama: new(true, [new("Fajr", 1800000000)])) :
@@ -434,6 +451,7 @@ sealed class FakePanel(FakeOutput output) : IPanelSource
     public Task<bool> Apply(Choice item, int? value, Func<bool> current)
     {
         if (!current()) return Task.FromResult(false);
+        if (item.Id == "theme") { Theme = value!.Value; return Task.FromResult(true); }
         if (item.Id is "videoUp" or "videoDown")
             return Task.FromResult(VideoPlayer.Apply(item, Focus, current, up => { Player += up ? 5 : -5; return true; }));
         if (item.Id == "cycle")

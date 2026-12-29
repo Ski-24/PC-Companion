@@ -10,8 +10,11 @@ internal sealed record Choice(string Id, string Label, bool? On = null, int? Val
 internal sealed record IqamaTime(string Name, long At);
 internal sealed record IqamaPlan(bool Enabled, IqamaTime[] Times);
 
+internal sealed record RemoteTheme(string Name, string Background, string Card, string Button, string Text, string Accent);
 internal sealed record Panel(Choice[] Items, string? Display = null, string? Prayer = null,
-    string? Countdown = null, string? Ticket = null, IqamaPlan? Iqama = null);
+    string? Countdown = null, string? Ticket = null, IqamaPlan? Iqama = null,
+    Dictionary<string, string[]>? Options = null, RemoteTheme[]? Themes = null,
+    RemoteTheme? Theme = null, bool? Use24Hour = null);
 internal sealed record Selection(string Ticket, string Id, string? Target, int? Value);
 internal sealed record PowerRequest(string Action, string Ticket);
 internal sealed record Receipt(string Ticket, int? MotionWindow = null);

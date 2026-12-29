@@ -20,12 +20,18 @@ public partial class PopupWindow : IPanelSource
             var times = enabled && _prayerModule != null
                 ? _prayerModule.UpcomingIqamas().Select(p => new IqamaTime(p.Name, p.At)).ToArray()
                 : Array.Empty<IqamaTime>();
-            return panel with { Iqama = new(enabled, times) };
+            var s = AppSettings.Current;
+            return panel with { Iqama = new(enabled, times), Theme = Palette(s.Theme), Use24Hour = s.Prayer.Use24Hour };
         });
     }
 
     private async Task<Panel> ReadPage(string page)
     {
+        if (page == "settings")
+        {
+            var outputs = AudioManager.GetRenderDevices();
+            return await Dispatcher.InvokeAsync(() => Preferences(outputs));
+        }
         if (page == "display") return await WatchDisplay();
         if (page == "windows") return WatchWindows();
 
@@ -96,6 +102,9 @@ public partial class PopupWindow : IPanelSource
 
     async Task<bool> IPanelSource.Apply(Choice item, int? value, Func<bool> current)
     {
+        if (item.Id is "slot1" or "slot2" or "slot3" or "theme" or "country" or "city" or "method" or
+            "clock" or "online" or "iqamaSound" or "iqamaVolume" or "showBrightness" or "showSdr" or "showAutoHdr")
+            return value is int level && await ApplyPreference(item, level, current);
         if (item.Id is "videoUp" or "videoDown") return await PlayerFocus.Apply(item, current);
         if (item.Id is "play" or "pause" or "previous" or "next" or "seekBack" or "seekForward") return await MediaSession.Apply(item, current);
         if (!current()) return false;

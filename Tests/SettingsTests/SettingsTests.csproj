@@ -8,5 +8,14 @@
   <ItemGroup>
     <Compile Include="../../App/PCCompanion/AppSettings.cs" Link="AppSettings.cs" />
     <Compile Include="../../App/PCCompanion/PrayerConfig.cs" Link="PrayerConfig.cs" />
+    <Compile Include="../../App/PCCompanion/AudioManager.cs" Link="AudioManager.cs" />
+    <Compile Include="../../App/PCCompanion/AudioCycle.cs" Link="AudioCycle.cs" />
+    <Compile Include="../../App/PCCompanion/PrayerCalcMethods.cs" Link="PrayerCalcMethods.cs" />
+    <Compile Include="../../App/PCCompanion/PrayerCountryPresets.cs" Link="PrayerCountryPresets.cs" />
+    <Compile Include="../../App/PCCompanion/PrayerAlarm.cs" Link="PrayerAlarm.cs" />
+    <Compile Include="../../App/PCCompanion/PrayerModels.cs" Link="PrayerModels.cs" />
+    <Compile Include="../../App/PCCompanion/Watch/ControlPanel.cs" Link="Watch/ControlPanel.cs" />
+    <Compile Include="../../App/PCCompanion/Watch/PreferenceCatalog.cs" Link="Watch/PreferenceCatalog.cs" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
   </ItemGroup>
 </Project>

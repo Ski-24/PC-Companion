@@ -93,6 +93,18 @@ collapsible **Settings** — audio devices, theme, prayer location, method and d
   <img src="docs/screenshots/settings-detail.png" alt="Settings expanded" height="800">
 </p>
 
+## Shared settings
+
+With Windows 1.0.43 and the updated Apple apps, tap the gear on iPhone or
+**Connected** on the Watch. Edit the three audio slots, theme, prayer location,
+method, clock, online times, Iqama sound and volume, or the display switches.
+The PC saves changes and sends the active colors and available choices back to
+each connected app. The display switches control which controls are shown.
+Iqama volume controls playback on the PC. Notification permission stays local.
+
+Devices need Controls or Full access. To restrict a device, use **Settings →
+Wireless** on Windows and switch it to volume only or revoke it.
+
 ## Apple Watch remote
 
 The watch-only app connects directly to the tray on a trusted Private home network.
@@ -106,7 +118,7 @@ devices keep their permissions after an upgrade.
 
 Use **Switch output** below the current speaker name and tap the display name to choose a monitor. To adjust YouTube volume, click the player on your PC or tap it with the trackpad. Playback ± changes only the focused player. The first page retains Windows master volume. Left and right seek ten seconds where supported. On **Prayer**, enable **Iqama alerts** to schedule reminders from the PC prayer times. The Windows Prayer card and Iqama sound must be enabled. Open the Watch app daily to refresh times. Power has its own page.
 
-Install PC Companion 1.0.42 or newer on Windows. The watch-only app is built separately in Xcode from the Watch folder.
+Install PC Companion 1.0.43 or newer on Windows. The watch-only app is built separately in Xcode from the Watch folder.
 See the [setup and hardware test guide](docs/APPLE_WATCH_HANDOFF.md) and
 [protocol, reuse decisions and test commands](docs/APPLE_WATCH_CHECKS.md).
 

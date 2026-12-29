@@ -1,3 +1,4 @@
+using PCCompanion.Watch;
 using PCCompanion;
 
 int passed = 0;
@@ -53,6 +54,40 @@ try
     AppSettings.Invalidate();
     Check("an old background save cannot undo a reset",
         AppSettings.Current.Device1Id == "" && AppSettings.Current.Prayer.City == "Doha");
+
+    var settings = AppSettings.Current;
+    settings.Prayer.IqamaVolume = 0.8;
+    settings.Prayer.Use24Hour = true;
+    settings.BrightnessSliderEnabled = false;
+    settings.SdrSliderEnabled = true;
+    settings.AutoHdrEnabled = true;
+    List<(string Id, string Name)> outputs = [("private-A", "Output A"), ("private-B", "Output B")];
+    RemoteTheme[] colors = [new("Ocean", "000000", "000000", "AAAAAA", "FFFFFF", "23FFFF")];
+    Panel ReadSettings() => PreferenceCatalog.Build(settings, outputs, colors);
+    Choice Field(string id) => ReadSettings().Items.Single(c => c.Id == id);
+    Check("all PC preferences, no network administration", ReadSettings().Items.Length == 14 &&
+        ReadSettings().Items.All(c => c.Value >= c.Min && c.Value <= c.Max));
+    Check("display flags reflect the PC", Field("showBrightness").Value == 0 &&
+        Field("showSdr").Value == 1 && Field("showAutoHdr").Value == 1);
+    Check("theme, prayer clock and Iqama volume", ReadSettings().Options!["theme"][0] == "Ocean" &&
+        Field("clock").Value == 1 && Field("iqamaVolume").Value == 80);
+    var city = Field("city");
+    PrayerCountryPresets.Apply(PrayerCountryPresets.ForCountry(
+        PrayerCountryPresets.Countries.First(c => c != settings.Prayer.Country))[0], settings.Prayer);
+    Check("city list follows country and expires old selections", Field("city").Target != city.Target &&
+        ReadSettings().Options!["city"][1].Contains(settings.Prayer.City));
+    AudioManager.AssignDevice(settings, 1, outputs[0], outputs);
+    AudioManager.AssignDevice(settings, 3, outputs[1], outputs);
+    AudioManager.AssignDevice(settings, 1, outputs[1], outputs);
+    Check("slot swap preserved", Field("slot1").Value == 2 && Field("slot3").Value == 1);
+    Check("no endpoint IDs on wire", !System.Text.Json.JsonSerializer.Serialize(ReadSettings()).Contains("private-"));
+    var slot = Field("slot1");
+    outputs.Reverse();
+    Check("endpoint reorder invalidates old selection", slot.Target != Field("slot1").Target);
+    outputs.RemoveAt(0);
+    Check("unplugged slot retained", ReadSettings().Options!["slot1"].Last().Contains("Unavailable"));
+    AudioManager.AssignDevice(settings, 1, ("", ""), outputs);
+    Check("clearing one slot leaves others intact", Field("slot1").Value == 0 && Field("slot3").Value == 1);
 
     byte[] bad = "{\"SettingsVersion\":2,\"Theme\":\"Forest\","u8.ToArray();
     File.WriteAllBytes(file, bad);
