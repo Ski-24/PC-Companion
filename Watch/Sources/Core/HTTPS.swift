@@ -75,7 +75,7 @@ private final class PCTrust: NSObject, URLSessionTaskDelegate, @unchecked Sendab
     }
 }
 
-@MainActor final class HTTPS: AudioTransport {
+@MainActor final class HTTPS: ControlLink {
     private let base: URL
     private let pairing: Pairing?
     private let trust: PCTrust
@@ -140,10 +140,22 @@ private final class PCTrust: NSObject, URLSessionTaskDelegate, @unchecked Sendab
         }
     }
 
+    func exchange(_ route: String, _ body: Data?) async throws -> Data {
+        let (data, status) = try await request(route, body: body)
+        switch status {
+        case 200, 204: return data
+        case 401: throw RemoteError.revoked
+        case 403: throw PanelError.permission
+        case 404: throw PanelError.upgrade
+        case 409: throw PanelError.stale
+        default: throw PanelError.unavailable
+        }
+    }
+
     private func request(_ route: String, body: Data?) async throws -> (Data, Int) {
         guard let pairing else { throw RemoteError.invalid }
         var req = URLRequest(url: base.appendingPathComponent(route))
-        if route == "audio" { req.setValue("Bearer " + pairing.token, forHTTPHeaderField: "Authorization") }
+        if route != "pair" { req.setValue("Bearer " + pairing.token, forHTTPHeaderField: "Authorization") }
         if let body {
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -151,7 +163,7 @@ private final class PCTrust: NSObject, URLSessionTaskDelegate, @unchecked Sendab
         }
         do {
             let (data, response) = try await session.data(for: req)
-            guard data.count <= 8192, let http = response as? HTTPURLResponse else { throw RemoteError.invalid }
+            guard data.count <= (route == "audio" ? 8192 : 65536), let http = response as? HTTPURLResponse else { throw RemoteError.invalid }
             return (data, http.statusCode)
         } catch let error as RemoteError { throw error }
         catch {

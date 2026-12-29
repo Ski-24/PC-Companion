@@ -43,6 +43,7 @@ struct PairView: View {
                     } else {
                         Text("Open Apple Watch from the Windows tray menu.").font(.footnote)
                     }
+                    if existing != nil { CrownSpeed() }
                     TextField("PC address", text: $address).disabled(job != nil)
                     if job != nil {
                         ProgressView()

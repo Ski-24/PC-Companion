@@ -5,17 +5,23 @@ struct Companion: App {
     var body: some Scene { WindowGroup { RemoteView() } }
 }
 
-private let accent = Color(red: 0.29, green: 0.93, blue: 0.79)
+let accent = Color(red: 0.29, green: 0.93, blue: 0.79)
 
 @MainActor
 private struct RemoteView: View {
     @Environment(\.scenePhase) private var phase
     @State private var remote = AudioRemote()
+    @State private var deck = Deck()
+    @State private var link: ControlLink?
+    @State private var page = 0
+    @State private var pad = false
+    @State private var power = false
     @State private var settings = false
     @State private var offeredSetup = false
     @State private var saved: Pairing?
     @State private var failure: RemoteError?
     @State private var crown = 0.0
+    @AppStorage("crownGain") private var crownGain = 2
     @FocusState private var focused: Bool
     #if DEBUG && targetEnvironment(simulator)
     @State private var demo: SimulatedPC? = CommandLine.arguments.contains("--fake-pc") ? SimulatedPC() : nil
@@ -31,15 +37,70 @@ private struct RemoteView: View {
 
     private var active: Bool { phase == .active && !settings }
 
+    private var pages: some View {
+        TabView(selection: $page) {
+            volume.tag(0)
+            ForEach(1...4, id: \.self) { index in
+                ControlPage(deck: deck, page: index, visible: page == index && active,
+                    demo: simulated, openPad: { pad = true }, openPower: { power = true },
+                    switched: { page = 0 })
+                    .tag(index)
+            }
+        }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        .overlay(alignment: .topLeading) {
+            HStack(spacing: 4) {
+                ForEach(0...4, id: \.self) { i in
+                    Capsule().fill(i == page ? accent : Color.gray.opacity(0.6))
+                        .frame(width: i == page ? 10 : 4, height: 4)
+                }
+            }.offset(x: 23, y: -18).allowsHitTesting(false).accessibilityHidden(true)
+        }
+        .background(.black)
+    }
+
     var body: some View {
+        Group {
+            if pad, let link {
+                TouchSurface(link: link, simulated: simulated) { pad = false }
+            } else { pages }
+        }
+        .sheet(isPresented: $power, onDismiss: { deck.closePower(); deck.refresh() }) {
+            PowerSheet(deck: deck, simulated: simulated)
+        }
+        .onChange(of: page) { _, _ in
+            if active { updatePage() }
+        }
+        .onChange(of: pad) { _, showing in
+            if !showing && active { updatePage() }
+        }
+        .onChange(of: phase) { _, next in
+            if next != .active { power = false; pad = false }
+        }
+        .onChange(of: active, initial: true) { _, enabled in
+            if enabled { activate() }
+            else { remote.connect(nil); deck.open(nil, "") }
+        }
+        .task(id: active) {
+            guard active else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
+                if pad { continue }
+                if page == 0 { remote.refresh() } else { deck.refresh() }
+            }
+        }
+        .sheet(isPresented: $settings) { preferences }
+    }
+
+    private var volume: some View {
         Group {
             if let state = remote.confirmed {
                 controls(state)
                     .focusable()
                     .focused($focused)
                     .digitalCrownRotation($crown, from: -10000, through: 10000, by: 1,
-                                          sensitivity: .low, isContinuous: false, isHapticFeedbackEnabled: true)
-                    .onChange(of: crown) { old, new in remote.turn(new - old) }
+                                          sensitivity: .high, isContinuous: false, isHapticFeedbackEnabled: true)
+                    .onChange(of: crown) { old, new in remote.turn(new - old, gain: crownGain) }
                     .onAppear { focused = true }
             } else if let problem = failure ?? remote.error {
                 VStack(spacing: 9) {
@@ -52,11 +113,14 @@ private struct RemoteView: View {
             }
         }
         .containerBackground(.black, for: .navigation)
-        .sheet(isPresented: $settings) {
+    }
+
+    @ViewBuilder private var preferences: some View {
             #if DEBUG && targetEnvironment(simulator)
             if let demo {
                 List {
                     Text("Simulated PC").foregroundStyle(accent)
+                    CrownSpeed()
                     Button("Swap output") { demo.swap(); settings = false }
                     Button(demo.online ? "Disconnect" : "Reconnect") {
                         demo.online.toggle()
@@ -69,24 +133,25 @@ private struct RemoteView: View {
             #else
             PairView(existing: saved)
             #endif
-        }
-        .onChange(of: active, initial: true) { _, enabled in
-            if enabled { activate() } else { remote.connect(nil) }
-        }
-        .task(id: active) {
-            guard active else { return }
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
-                remote.refresh()
-            }
-        }
+    }
+
+    private func updatePage() {
+        focused = page == 0
+        remote.connect(page == 0 ? link : nil)
+        let route = page == 2 ? "display" : page == 4 ? "windows" : "controls"
+        deck.open(page == 0 ? nil : link, page == 0 ? "" : route)
     }
 
     private func activate() {
         failure = nil
+        link = nil
         #if DEBUG && targetEnvironment(simulator)
         if let demo {
-            remote.connect(demo)
+            link = demo
+            if let arg = CommandLine.arguments.first(where: { $0.hasPrefix("--page=") }),
+               let initial = Int(arg.dropFirst(7)), (1...4).contains(initial) { page = initial }
+            updatePage()
+            if CommandLine.arguments.contains("--pad") { pad = true }
             return
         }
         #endif
@@ -100,13 +165,14 @@ private struct RemoteView: View {
                 }
                 return
             }
-            remote.connect(try HTTPS(saved))
+            link = try HTTPS(saved)
+            updatePage()
         } catch { failure = error as? RemoteError ?? .storage }
     }
 
     private func controls(_ state: AudioState) -> some View {
         GeometryReader { bounds in
-            let height = bounds.size.height - 17
+            let height = bounds.size.height - 24
             let tint = remote.muted ? Color.orange : accent
             VStack(spacing: 0) {
                 Button { settings = true } label: {
@@ -156,6 +222,7 @@ private struct RemoteView: View {
                 .buttonStyle(.plain)
                 .accessibilityValue(remote.muted ? "Muted" : "Sound on")
                 .padding(.horizontal, 11)
+                .padding(.bottom, 7)
             }
             .frame(width: bounds.size.width, height: height)
         }

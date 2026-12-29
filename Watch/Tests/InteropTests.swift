@@ -36,5 +36,27 @@ final class InteropTests: XCTestCase {
         let final = try await client.read()
         XCTAssertTrue(final.muted)
         XCTAssertEqual(final.volume, 39)
+        let panel = try await client.panel("display")
+        let brightness = try XCTUnwrap(panel.item("brightness"))
+        let edited = try await client.change(Selection(ticket: panel.ticket, id: brightness.id,
+                                                        target: brightness.target, value: 25))
+        XCTAssertEqual(edited.item("brightness")?.value, 25)
+        let controls = try await client.panel("controls")
+        let cycle = try XCTUnwrap(controls.item("cycle"))
+        let updated = try await client.change(Selection(ticket: controls.ticket, id: cycle.id,
+                                                         target: cycle.target, value: nil))
+        let switched = try await client.read()
+        XCTAssertNotEqual(final.outputId, switched.outputId)
+        XCTAssertEqual(switched.volume, 9)
+        let armed = try await client.power("prepare", ticket: updated.ticket)
+        let token = try XCTUnwrap(armed)
+        _ = try await client.power("cancel", ticket: token)
+        do { _ = try await client.power("confirm", ticket: token); XCTFail("Canceled request accepted") }
+        catch PanelError.stale {}
+        let start = try await client.exchange("pad", nil)
+        let receipt = try JSONDecoder().decode(Receipt.self, from: start)
+        let move = PadEvent(ticket: receipt.ticket, action: "move", x: 4, y: -2)
+        let reply = try await client.exchange("pad", JSONEncoder().encode(move))
+        XCTAssertNotEqual(try JSONDecoder().decode(Receipt.self, from: reply).ticket, receipt.ticket)
     }
 }

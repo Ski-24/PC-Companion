@@ -2,8 +2,84 @@
 import Foundation
 
 /// Only linked into tests and Debug simulator builds, selected by --fake-pc.
-@MainActor final class SimulatedPC: AudioTransport {
+@MainActor final class SimulatedPC: ControlLink {
     var online = true
+    private var state: [String: Bool] = [:]
+    private var brightness = 45
+    var displayID = "A"
+    private var balance = 36
+    private var dim = 0
+    private var page = "controls"
+    private var panelTicket = ""
+    private var challenge: String?
+    private var padTicket = ""
+    private(set) var events: [PadEvent] = []
+    private(set) var simulatedShutdowns = 0
+
+    func exchange(_ route: String, _ body: Data?) async throws -> Data {
+        try await Task.sleep(for: .milliseconds(35))
+        guard online else { throw RemoteError.offline }
+        let decoder = JSONDecoder(), encoder = JSONEncoder()
+        if route == "pad" {
+            if let body {
+                let event = try decoder.decode(PadEvent.self, from: body)
+                guard event.ticket == padTicket else { throw PanelError.stale }
+                if event.action != "keep" { events.append(event) }
+            }
+            padTicket = UUID().uuidString
+            return try encoder.encode(Receipt(ticket: padTicket))
+        }
+        if route == "power", let body {
+            let req = try decoder.decode(PowerRequest.self, from: body)
+            if req.action == "prepare", req.ticket == panelTicket {
+                challenge = UUID().uuidString
+                return try encoder.encode(Receipt(ticket: challenge!))
+            }
+            guard req.ticket == challenge else { throw PanelError.stale }
+            challenge = nil
+            if req.action == "confirm" { simulatedShutdowns += 1 }
+            return Data()
+        }
+        if route == "control", let body {
+            let command = try decoder.decode(Selection.self, from: body)
+            guard command.ticket == panelTicket else { throw PanelError.stale }
+            switch command.id {
+            case "cycle": swap()
+            case "brightness": brightness = command.value ?? brightness
+            case "sdr": balance = command.value ?? balance
+            case "dim": dim = command.value ?? dim
+            case "pause", "play": state["play", default: false].toggle()
+            case "moveAll", "returnAll": state["moved", default: false].toggle()
+            default: state[command.id, default: false].toggle()
+            }
+        } else { page = route }
+        panelTicket = UUID().uuidString
+        var items: [Choice] = []
+        func toggle(_ id: String, _ label: String) -> Choice {
+            Choice(id: id, label: label, on: state[id] == true)
+        }
+        if page == "display" {
+            items = [toggle("hdr", "HDR")]
+            if state["hdr"] == true {
+                items += [toggle("autoHdr", "Global Auto HDR"),
+                          Choice(id:"sdr", label:"SDR balance", value: balance, min:30, max:60, target:displayID)]
+            } else {
+                items.append(Choice(id:"brightness", label:"Brightness", value: brightness, min:0, max:100, target:displayID))
+                if brightness == 0 { items.append(Choice(id:"dim", label:"Dim", value:dim, min:0, max:100, target:displayID)) }
+            }
+        } else if page == "windows" {
+            items = [state["moved"] == true ? Choice(id:"returnAll",label:"Bring back") : Choice(id:"moveAll", label:"Move all")]
+        } else {
+            items = [Choice(id:"cycle",label:"Switch output"), Choice(id:"previous",label:"Previous"),
+                     state["play"] == true ? Choice(id:"pause",label:"Pause") : Choice(id:"play",label:"Play"),
+                     Choice(id:"next",label:"Next"), toggle("controller","Controller to mouse"),
+                     toggle("couch","Couch"), toggle("morning","Morning"),
+                     Choice(id:"pad",label:"Trackpad"), Choice(id:"shutdown",label:"Shut Down PC")]
+        }
+        return try encoder.encode(Panel(items:items, display:"Simulated display", prayer:"Simulated prayer",
+                                        countdown:"12 min", ticket:panelTicket))
+    }
+
     private var alternate = false
     private var level = 42
     private var silence = false

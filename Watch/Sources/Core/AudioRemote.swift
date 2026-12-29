@@ -62,6 +62,7 @@ final class AudioRemote {
     @ObservationIgnored private var worker: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var lastRead = ContinuousClock.now
+    @ObservationIgnored private var remainder = 0.0
     private struct Changes {
         var volume: Int?
         var muted: Bool?
@@ -77,10 +78,15 @@ final class AudioRemote {
         refresh()
     }
 
-    func turn(_ delta: Double) {
+    func turn(_ delta: Double, gain: Int = 1) {
         guard ready, delta.isFinite else { return }
-        // Use relative detents. Never move to a stale absolute Crown position.
-        let next = min(100, max(0, volume + Int(min(4, max(-4, delta)).rounded())))
+        // Keep small movements, but don't carry a partial detent through a reversal.
+        if delta.sign != remainder.sign { remainder = 0 }
+        let change = remainder + delta * Double(min(3, max(1, gain)))
+        let step = Int(min(4, max(-4, change)))
+        let next = min(100, max(0, volume + step))
+        remainder = abs(change) >= 4 || (next == 100 && change > 0) || (next == 0 && change < 0)
+            ? 0 : change - Double(step)
         guard next != volume else { return }
         pending.volume = next
         refresh()
@@ -102,6 +108,7 @@ final class AudioRemote {
     }
 
     private func clear() {
+        remainder = 0
         confirmed = nil
         pending = Changes()
         sending = Changes()
@@ -123,6 +130,7 @@ final class AudioRemote {
                     if let old = confirmed, old.outputId != state.outputId ||
                         old.volume != state.volume || old.muted != state.muted {
                         pending = Changes()
+                        remainder = 0
                     }
                     accept(state)
                 }
@@ -140,11 +148,12 @@ final class AudioRemote {
                     if abs(reply.volume - (write.volume ?? state.volume)) > 1 ||
                         reply.muted != (write.muted ?? state.muted) {
                         pending = Changes()
+                        remainder = 0
                     }
                     sending = Changes()
                     accept(reply)
                     // Coalesce the rest of a burst, including the final idle value.
-                    try await Task.sleep(for: .milliseconds(75))
+                    if !pending.empty { try await Task.sleep(for: .milliseconds(12)) }
                 }
             } catch {
                 guard epoch == generation else { return }
