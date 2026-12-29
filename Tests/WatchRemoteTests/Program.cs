@@ -200,6 +200,11 @@ try
     Task<HttpResponseMessage> Change(Panel state, string id, int? value = null, string target = "main") =>
         value == null ? http.PostAsJsonAsync("control", new {state.Ticket, id, target}) :
                         http.PostAsJsonAsync("control", new {state.Ticket, id, value, target});
+    Check("windowed player accepts additional layout classes", VideoPlayer.IsPlayerRoot("movie_player", "") &&
+        VideoPlayer.IsPlayerRoot("", "html5-video-player ytp-large-width-mode playing-mode") &&
+        !VideoPlayer.IsPlayerRoot("page", "not-html5-video-player"));
+    Check("restrict focused sliders to player controls", VideoPlayer.IsPlayerSlider("ytp-progress-bar foo") &&
+        VideoPlayer.IsPlayerSlider("ytp-volume-panel") && !VideoPlayer.IsPlayerSlider("speed-slider"));
     Check("YouTube HTTPS document allowed", VideoPlayer.IsVideo("https://www.youtube.com/watch?v=example"));
     Check("non-video, wrong host, userinfo and insecure documents rejected",
         new[] { "https://youtube.com/results", "http://youtube.com/watch", "https://youtube.com.evil.invalid/watch",
@@ -330,7 +335,7 @@ try
     int Input(string action, int x = 0, int y = 0, int? seq = null) =>
         smooth.Handle("watch", new(ticket, action, x, y, seq), () => true).Item1;
     Check("first movement frame delivered immediately", Input("move", 38, -20, 1) == 200 &&
-        traces.Count == 1 && traces[0].X is > 0 and < 38);
+        traces.Count == 1 && traces[0].X == 19);
     time.AdvanceMs(16); smooth.Tick();
     time.AdvanceMs(16); smooth.Tick();
     Check("movement split without drift", traces.Count == 3 && traces.Sum(i => i.X) == 38 && traces.Sum(i => i.Y) == -20);
@@ -339,7 +344,12 @@ try
     Check("reverse motion then button flushes remaining frames", Input("click") == 200 &&
         traces.Last().Action == "click" && traces.Sum(i => i.X) == 99 && traces.Sum(i => i.Y) == -38);
     ticket = smooth.Handle("watch", null, () => true).Item2!.Ticket;
-    Input("move", 65, 10, 1);
+    Input("move", 14, -9, 1);
+    var initial = traces.Count;
+    time.AdvanceMs(16); smooth.Tick();
+    Check("normal motion finishes in one trailing frame", traces.Count == initial + 1 &&
+          traces[^1] == ("move", 7, -5));
+    Input("move", 65, 10, 2);
     int beforeClose = traces.Count;
     Input("close");
     time.Advance(1); smooth.Tick();

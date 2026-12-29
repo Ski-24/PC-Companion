@@ -4,6 +4,12 @@ namespace PCCompanion.Watch;
 // the PC and is checked against the live foreground document on every tap.
 internal static class VideoPlayer
 {
+    public static bool IsPlayerRoot(string id, string classes) =>
+        id == "movie_player" || classes.Split(' ').Contains("html5-video-player");
+
+    public static bool IsPlayerSlider(string classes) =>
+        classes.Split(' ').Any(c => c is "ytp-progress-bar" or "ytp-volume-panel" or "ytp-volume-slider");
+
     public static bool IsVideo(string? address) =>
         Uri.TryCreate(address, UriKind.Absolute, out var url) && url.Scheme == "https" &&
         url.IsDefaultPort && url.UserInfo.Length == 0 &&

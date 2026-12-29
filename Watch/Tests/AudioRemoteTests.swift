@@ -71,6 +71,29 @@ final class AudioRemoteTests: XCTestCase {
         XCTAssertNotEqual(a.digest, Pairing(host: a.host, fingerprint: a.fingerprint).digest)
     }
 
+    @MainActor func testHalfSpeedFineAccumulatesWithoutPhantomSteps() async throws {
+        let pc = Delayed(), remote = AudioRemote()
+        remote.connect(pc)
+        try await until { remote.confirmed != nil }
+        remote.turnCrown(1, speed: 1)
+        XCTAssertEqual(remote.volume, 42)
+        remote.turnCrown(-1, speed: 1)
+        XCTAssertEqual(remote.volume, 42)
+        XCTAssertTrue(pc.writes.isEmpty)
+        remote.turnCrown(-1, speed: 1)
+        XCTAssertEqual(remote.volume, 41)
+        try await until { pc.waiting != nil }
+        pc.finish(.success(snapshot(41)))
+        try await until { remote.confirmed?.volume == 41 }
+        remote.turnCrown(1, speed: 2)
+        XCTAssertEqual(remote.volume, 43)
+        remote.turnCrown(1, speed: 3)
+        XCTAssertEqual(remote.volume, 46)
+        try await until { pc.waiting != nil }
+        pc.finish(.success(snapshot(46)))
+        try await until { remote.confirmed?.volume == 46 }
+    }
+
     @MainActor func testFineCrownMovementAndReversal() async throws {
         let pc = Delayed(), remote = AudioRemote()
         remote.connect(pc)

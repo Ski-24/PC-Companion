@@ -22,7 +22,7 @@ struct CrownSpeed: View {
     @State private var crown = 0.0
     @State private var choosing = false
     @FocusState private var focused: Bool
-    private var title: String { ["Volume", "Playback", "Display", "Shortcuts", "Windows", "Power"][page] }
+    private var title: String { ["Volume", "Playback", "Display", "Prayer", "Windows", "Power"][page] }
 
     var body: some View {
         Group {
@@ -46,7 +46,7 @@ struct CrownSpeed: View {
                                 if deck.busy { ProgressView().controlSize(.mini) }
                             }
                             if page == 2 { display(panel) }
-                            if page == 3 { shortcuts(panel) }
+                            if page == 3 { prayer(panel) }
                             if page == 4 {
                                 Text(panel.display ?? "No second display").font(.footnote)
                                 if panel.items.isEmpty { Text("No windows to move").font(.caption).foregroundStyle(.secondary) }
@@ -74,7 +74,7 @@ struct CrownSpeed: View {
             let forward = panel.item("seekForward") ?? panel.item("next")
             VStack(spacing: 3) {
                 let video = panel.item("videoUp") != nil && panel.item("videoDown") != nil
-                Text(demo ? "Demo · Video volume" : video ? "YouTube volume" : "Focus YouTube for ±")
+                Text(demo ? "Demo · Video volume" : video ? "YouTube volume" : "Click YouTube video")
                     .foregroundStyle(video ? accent : .secondary)
                     .font(.footnote.bold()).lineLimit(1).minimumScaleFactor(0.72)
                 VStack(spacing: 0) {
@@ -132,7 +132,7 @@ struct CrownSpeed: View {
         }
     }
 
-    @ViewBuilder private func shortcuts(_ panel: Panel) -> some View {
+    @ViewBuilder private func prayer(_ panel: Panel) -> some View {
         if let prayer = panel.prayer, let countdown = panel.countdown, !countdown.isEmpty {
             Text(prayer).font(.footnote)
             Text(countdown).font(.title3.monospacedDigit().bold()).foregroundStyle(accent)

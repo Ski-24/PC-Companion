@@ -40,7 +40,10 @@ internal sealed class Trackpad : IDisposable
         bool running = _steps > 0;
         _dx += x;
         _dy += y;
-        _steps = Math.Clamp(Math.Max(Math.Abs(_dx), Math.Abs(_dy)) / 4, 1, 3);
+        // Keep normal swipes within one trailing frame. Only the larger
+        // bursts need two. Front-load half the burst to reduce visible lag.
+        int distance = Math.Max(Math.Abs(_dx), Math.Abs(_dy));
+        _steps = distance < 8 ? 1 : distance < 24 ? 2 : 3;
         if (running) return true;
         _frameStart = _clock.GetTimestamp();
         if (!Step()) return false;
@@ -50,7 +53,8 @@ internal sealed class Trackpad : IDisposable
 
     private bool Step()
     {
-        int x = _dx / _steps, y = _dy / _steps;
+        int divisor = Math.Min(_steps, 2);
+        int x = _dx / divisor, y = _dy / divisor;
         _dx -= x;
         _dy -= y;
         if (--_steps == 0) _frames.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);

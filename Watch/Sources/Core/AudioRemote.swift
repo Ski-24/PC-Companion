@@ -78,6 +78,12 @@ final class AudioRemote {
         refresh()
     }
 
+    // Fine keeps half steps across callbacks. VoiceOver adjustments still
+    // change exactly one point, regardless of the saved Crown speed.
+    func turnCrown(_ delta: Double, speed: Int) {
+        turn(speed == 1 ? delta * 0.5 : delta, gain: speed)
+    }
+
     func turn(_ delta: Double, gain: Int = 1) {
         guard ready, delta.isFinite else { return }
         // Keep small movements, but don't carry a partial detent through a reversal.

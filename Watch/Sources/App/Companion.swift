@@ -115,7 +115,7 @@ private struct RemoteView: View {
                     .focused($focused)
                     .digitalCrownRotation($crown, from: -10000, through: 10000, by: 1,
                                           sensitivity: .high, isContinuous: false, isHapticFeedbackEnabled: true)
-                    .onChange(of: crown) { old, new in remote.turn(new - old, gain: crownGain) }
+                    .onChange(of: crown) { old, new in remote.turnCrown(new - old, speed: crownGain) }
                     .onAppear { focused = true }
             } else if let problem = failure ?? remote.error {
                 VStack(spacing: 9) {

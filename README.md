@@ -99,12 +99,12 @@ The watch-only app connects directly to the tray on a trusted Private home netwo
 Remote access starts off. Open **Apple Watch** in the tray menu to enable it and
 approve a Watch. New pairings control volume and mute. Select the paired Watch
 and choose **Allow controls and trackpad** for output switching, playback, display
-controls, shortcuts, window moves and a touch surface. Shutdown has a separate
+controls, prayer alerts, window moves and a touch surface. Shutdown has a separate
 permission and confirmation.
 
-Use **Switch output** below the current speaker name and tap the display name to choose a monitor. To adjust YouTube volume, click the player on your PC or tap it with the trackpad. Playback ± changes only the focused player. The first page retains Windows master volume. Left and right seek ten seconds where supported. On **Shortcuts**, enable **Iqama alerts** to schedule reminders from the PC prayer times. The Windows Prayer card and Iqama sound must be enabled. Open the Watch app daily to refresh times. Power has its own page.
+Use **Switch output** below the current speaker name and tap the display name to choose a monitor. To adjust YouTube volume, click the player on your PC or tap it with the trackpad. Playback ± changes only the focused player. The first page retains Windows master volume. Left and right seek ten seconds where supported. On **Prayer**, enable **Iqama alerts** to schedule reminders from the PC prayer times. The Windows Prayer card and Iqama sound must be enabled. Open the Watch app daily to refresh times. Power has its own page.
 
-Install PC Companion 1.0.40 or newer on Windows. The watch-only app is built separately in Xcode from the Watch folder.
+Install PC Companion 1.0.41 or newer on Windows. The watch-only app is built separately in Xcode from the Watch folder.
 See the [setup and hardware test guide](docs/APPLE_WATCH_HANDOFF.md) and
 [protocol, reuse decisions and test commands](docs/APPLE_WATCH_CHECKS.md).
 

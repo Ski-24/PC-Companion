@@ -50,6 +50,7 @@ struct MotionQueue {
     @ObservationIgnored private var heartbeat: Task<Void, Never>?
     @ObservationIgnored private var cadence: Task<Void, Never>?
     @ObservationIgnored private var nextMove = ContinuousClock.now
+    @ObservationIgnored private var pacing: Duration = .milliseconds(16)
     @ObservationIgnored private var renewing = false
     @ObservationIgnored private var epoch = 0
     @ObservationIgnored private var last = ContinuousClock.now
@@ -77,6 +78,7 @@ struct MotionQueue {
                 accept(try JSONDecoder().decode(Receipt.self, from: data))
                 last = .now
                 nextMove = .now
+                pacing = .milliseconds(16)
                 ready = true
                 worker = nil
                 heartbeat = Task {
@@ -137,14 +139,19 @@ struct MotionQueue {
                 return
             }
             guard let e = queue.pop() else { break }
-            nextMove = .now + .milliseconds(24)
+            nextMove = .now + pacing
             let seq = next
             next += 1
             let event = PadEvent(ticket: token, action: e.action, x: e.x, y: e.y, sequence: seq)
             motion[seq] = Task {
                 do {
+                    let sent = ContinuousClock.now
                     let receipt = try await exchange(event, link)
                     guard current == epoch else { return }
+                    // Aim for one display frame on fast links. Space reports
+                    // farther apart on slower routes to avoid filling all slots.
+                    let measured = min(Duration.milliseconds(24), max(.milliseconds(16), sent.duration(to: .now) / window))
+                    pacing = (pacing * 2 + measured) / 3
                     guard receipt.ticket == token else { throw PanelError.stale }
                     motion[seq] = nil
                     last = .now
