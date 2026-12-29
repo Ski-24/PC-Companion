@@ -16,5 +16,29 @@
     "outputId": "example-endpoint",
     "ticket": "1234567890abcdef1234567890abcdef",
     "muted": true
-  }
+  },
+  "controls": {
+    "items": [
+      { "id": "cycle", "label": "Switch output" },
+      { "id": "play", "label": "Play" },
+      { "id": "controller", "label": "Controller to mouse", "on": false },
+      { "id": "pad", "label": "Trackpad" }
+    ],
+    "prayer": "Example prayer",
+    "countdown": "12 min",
+    "ticket": "22222222222222222222222222222222"
+  },
+  "cycle": { "ticket": "22222222222222222222222222222222", "id": "cycle" },
+  "display": {
+    "display": "Example display",
+    "items": [
+      { "id": "brightness", "label": "Brightness", "value": 45, "min": 0, "max": 100, "target": "monitor-a" }
+    ],
+    "ticket": "33333333333333333333333333333333"
+  },
+  "adjust": { "ticket": "33333333333333333333333333333333", "id": "brightness", "target": "monitor-a", "value": 42 },
+  "pad": { "ticket": "44444444444444444444444444444444" },
+  "move": { "ticket": "44444444444444444444444444444444", "action": "move", "x": 4, "y": -2 },
+  "receipt": { "ticket": "55555555555555555555555555555555" },
+  "close": { "ticket": "55555555555555555555555555555555", "action": "close", "x": 0, "y": 0 }
 }

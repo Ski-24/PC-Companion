@@ -17,7 +17,7 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="22,12,22,22">
             <TextBlock FontSize="21" FontWeight="SemiBold" Text="Apple Watch remote"/>
-            <TextBlock Text="Allow volume and mute on one Private home network. Choose the adapter your Watch can reach."/>
+            <TextBlock Text="Choose a Private home network. New watches start with volume and mute."/>
             <ComboBox x:Name="Networks" DisplayMemberPath="Label" Padding="6" Margin="0,4,0,0"/>
             <StackPanel Orientation="Horizontal">
                 <Button x:Name="Toggle" Click="OnToggle"/>
@@ -42,6 +42,8 @@
                 </Border>
                 <TextBlock x:Name="Count" FontSize="15" FontWeight="SemiBold" Margin="0,16,0,6"/>
                 <ListBox x:Name="Devices" MaxHeight="120" DisplayMemberPath="Label"/>
+                <Button x:Name="Extras" Click="OnExtras" HorizontalAlignment="Left"/>
+                <Button x:Name="Power" Click="OnPower" HorizontalAlignment="Left"/>
                 <Button x:Name="Revoke" Content="Revoke selected Watch" Click="OnRevoke" HorizontalAlignment="Left"/>
             </StackPanel>
         </StackPanel>

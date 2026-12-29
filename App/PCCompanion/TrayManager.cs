@@ -21,7 +21,7 @@ sealed class TrayManager : IDisposable
     public TrayManager(PopupWindow popup)
     {
         _popup = popup;
-        _watch = new Watch.WatchRemote(() =>
+        _watch = new Watch.WatchRemote(popup, () =>
             _popup.Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (!_disposed) _popup.OnDefaultOutputChanged();

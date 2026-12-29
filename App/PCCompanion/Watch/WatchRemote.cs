@@ -6,7 +6,7 @@ namespace PCCompanion.Watch;
 // stay off the dispatcher. Disabled installations create no audio or web host.
 internal sealed class WatchRemote : IDisposable
 {
-    public sealed record Session(string Address, string Fingerprint, Pairings Clients);
+    public sealed record Session(string Address, string Fingerprint, Pairings Clients, Trackpad Pad);
     private volatile Session? _current;
     private volatile string _status = "Off";
     private CancellationTokenSource? _stop;
@@ -16,9 +16,11 @@ internal sealed class WatchRemote : IDisposable
     public bool Enabled => _stop != null;
 
     private readonly Action _onOutputChanged;
+    private readonly IPanelSource _source;
 
-    public WatchRemote(Action onOutputChanged)
+    public WatchRemote(IPanelSource source, Action onOutputChanged)
     {
+        _source = source;
         _onOutputChanged = onOutputChanged;
         AppSettings.ResetCompleted += Stop;
         if (!string.IsNullOrWhiteSpace(AppSettings.Current.WatchNetwork))
@@ -62,12 +64,16 @@ internal sealed class WatchRemote : IDisposable
     private async Task Listen(LocalNetwork network, CancellationToken token)
     {
         using var identity = new WatchIdentity();
-        var session = new Session(network.Address.ToString(), identity.Fingerprint, identity.Clients);
         using var audio = new WindowsOutput(_onOutputChanged);
+        using var pad = new Trackpad(TimeProvider.System, PointerInput.Send);
+        var session = new Session(network.Address.ToString(), identity.Fingerprint, identity.Clients, pad);
+        var panel = new ControlPanel(_source, TimeProvider.System, RequestShutdown);
+        identity.Clients.Changed += panel.Forget;
+        identity.Clients.Changed += pad.Forget;
         long verified = Stopwatch.GetTimestamp();
         var server = new WatchServer(identity.Clients, new AudioControl(audio, TimeProvider.System),
             peer => !token.IsCancellationRequested && _current == session && network.Allows(peer) &&
-                    Stopwatch.GetElapsedTime(Interlocked.Read(ref verified)) < TimeSpan.FromSeconds(7));
+                    Stopwatch.GetElapsedTime(Interlocked.Read(ref verified)) < TimeSpan.FromSeconds(7), panel, pad);
         using var host = server.Build(network.Address, identity.Certificate);
         token.ThrowIfCancellationRequested();
         await host.StartAsync(token);
@@ -87,9 +93,20 @@ internal sealed class WatchRemote : IDisposable
         {
             _current = null;
             identity.Clients.Close();
+            pad.Dispose();
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(2));
             await host.StopAsync(limit.Token);
         }
+    }
+
+    private static void RequestShutdown()
+    {
+        // Zero timeout and no force flag. Windows lets apps with unsaved work object.
+        using var process = Process.Start(new ProcessStartInfo
+        {
+            FileName = Path.Combine(Environment.SystemDirectory, "shutdown.exe"),
+            Arguments = "/s /t 0", UseShellExecute = false, CreateNoWindow = true
+        });
     }
 
     private void Stop()
@@ -97,8 +114,11 @@ internal sealed class WatchRemote : IDisposable
         _stop?.Cancel();
         _stop?.Dispose();
         _stop = null;
-        _current?.Clients.Close();
+        // The dispatcher can exit before the host's asynchronous finally runs.
+        var session = _current;
         _current = null;
+        session?.Pad.Dispose();
+        session?.Clients.Close();
         _status = "Off";
     }
 

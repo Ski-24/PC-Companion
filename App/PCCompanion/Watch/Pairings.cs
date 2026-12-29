@@ -5,10 +5,33 @@ namespace PCCompanion.Watch;
 
 internal sealed record PairRequest(string Digest);
 
-internal sealed class Pairings(IEnumerable<string> saved, Action<string[]> persist, TimeProvider clock)
+internal enum Access { Volume, Controls, Power }
+
+internal sealed class Pairings(IEnumerable<string> saved, Action<string[], Dictionary<string, Access>> persist,
+    TimeProvider clock, Dictionary<string, Access>? permissions = null)
 {
     private readonly object _gate = new();
     private string[] _approved = saved.ToArray();
+    private Dictionary<string, Access> _permissions = permissions ?? [];
+    public event Action<string>? Changed;
+
+    public Access Permission(string client)
+    {
+        lock (_gate) return _approved.Contains(client) ? _permissions.GetValueOrDefault(client) : Access.Volume;
+    }
+
+    public void Allow(string client, Access access)
+    {
+        lock (_gate)
+        {
+            if (!_approved.Contains(client)) return;
+            var next = new Dictionary<string, Access>(_permissions) { [client] = access };
+            persist(_approved, next);
+            _permissions = next;
+        }
+        Changed?.Invoke(client);
+    }
+
     private long? _opened;
     private string? _pending;
 
@@ -72,11 +95,14 @@ internal sealed class Pairings(IEnumerable<string> saved, Action<string[]> persi
     public void Revoke(string digest)
     {
         lock (_gate) Save(_approved.Where(value => value != digest).ToArray());
+        Changed?.Invoke(digest);
     }
 
     private void Save(string[] next)
     {
-        persist(next);
+        var permissions = _permissions.Where(p => next.Contains(p.Key)).ToDictionary();
+        persist(next, permissions);
+        _permissions = permissions;
         _approved = next;
     }
 

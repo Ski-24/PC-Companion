@@ -67,10 +67,36 @@ internal partial class WatchWindow : Window
         {
             _shown = devices;
             Devices.ItemsSource = devices.Select(d => new Device(d)).ToList();
+            if (devices.Length == 1) Devices.SelectedIndex = 0;
         }
         Count.Text = $"Paired watches ({devices.Length})";
         Devices.Visibility = Revoke.Visibility = devices.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         Revoke.IsEnabled = Devices.SelectedItem != null;
+        Access access = Devices.SelectedItem is Device device ? _clients.Permission(device.Digest) : Access.Volume;
+        Extras.Visibility = Devices.SelectedItem == null ? Visibility.Collapsed : Visibility.Visible;
+        Power.Visibility = access == Access.Volume ? Visibility.Collapsed : Visibility.Visible;
+        Extras.Content = access == Access.Volume ? "Allow controls and trackpad" : "Limit to volume and mute";
+        Power.Content = access == Access.Power ? "Disable Shut Down PC" : "Allow Shut Down PC";
+    }
+
+    private void OnExtras(object sender, RoutedEventArgs e) => ChangeAccess(false);
+    private void OnPower(object sender, RoutedEventArgs e) => ChangeAccess(true);
+
+    private void ChangeAccess(bool power)
+    {
+        if (_clients == null || Devices.SelectedItem is not Device device) return;
+        var previous = _clients.Permission(device.Digest);
+        if (power && previous == Access.Volume) return;
+        var next = power ? (previous == Access.Power ? Access.Controls : Access.Power) :
+            previous == Access.Volume ? Access.Controls : Access.Volume;
+        string description = power ? "request a normal Windows shutdown" :
+            "control media, outputs, scenes, displays, windows and the mouse";
+        if (next > previous && MessageBox.Show(this, $"Allow {device.Label} to {description}?",
+                "Apple Watch access", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+            return;
+        try { _clients.Allow(device.Digest, next); }
+        catch { MessageBox.Show(this, "Could not save Watch access."); }
+        Render();
     }
 
     private void OnToggle(object sender, RoutedEventArgs e)

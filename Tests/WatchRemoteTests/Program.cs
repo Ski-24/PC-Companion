@@ -50,7 +50,7 @@ Check("shared turn and tap examples", examples.GetProperty("turn").Deserialize<A
 
 var time = new Clock();
 string[] stored = [];
-var clients = new Pairings([], devices => stored = devices, time);
+var clients = new Pairings([], (devices, _) => stored = devices, time);
 var fake = new FakeOutput();
 void ExerciseCycle(string phase)
 {
@@ -71,7 +71,14 @@ using var identity = WatchServer.CreateCertificate(key);
 using var renewal = WatchServer.CreateCertificate(key);
 Check("renewal keeps identity", !identity.RawData.SequenceEqual(renewal.RawData) &&
       identity.GetPublicKey().SequenceEqual(renewal.GetPublicKey()));
-using var host = new WatchServer(clients, audio, peer => IPAddress.IsLoopback(peer) && allowed)
+var source = new FakePanel(fake);
+int shutdowns = 0;
+var panel = new ControlPanel(source, time, () => shutdowns++);
+var inputs = new List<string>();
+using var pad = new Trackpad(time, (action,x,y) => { inputs.Add(action); return true; });
+clients.Changed += panel.Forget;
+clients.Changed += pad.Forget;
+using var host = new WatchServer(clients, audio, peer => IPAddress.IsLoopback(peer) && allowed, panel, pad)
     .Build(IPAddress.Loopback, identity);
 await host.StartAsync();
 try
@@ -84,7 +91,7 @@ try
         Console.WriteLine("READY " + WatchServer.Fingerprint(key));
         for (int i = 0; i < 600; i++)
         {
-            if (clients.Pending is { } code) clients.Approve(code);
+            if (clients.Pending is { } code && clients.Approve(code)) clients.Allow(code, Access.Power);
             await Task.Delay(100);
         }
         return;
@@ -168,7 +175,7 @@ try
     await Status("late write expires", Turn(before, 70), 409);
     before = await Read();
     var restarted = new AudioControl(fake, time);
-    var credentials = new Pairings(stored, _ => { }, time);
+    var credentials = new Pairings(stored, (_, _) => { }, time);
     Check("restart keeps pairing only", credentials.Authorize("Bearer " + secret, out _) == 200 &&
         restarted.Execute(digest, new AudioWrite(before.OutputId, before.Ticket, 70, null), () => true).Status == 409);
     Check("disconnect before execution", audio.Execute(digest,
@@ -186,6 +193,93 @@ try
     Check("revocation persisted", stored.SequenceEqual([otherDigest]));
     http.DefaultRequestHeaders.Authorization = new("Bearer", other);
     await Status("other Watch still paired", http.GetAsync("audio"), 200);
+    await Status("volume-only pairing cannot use controls", http.GetAsync("controls"), 403);
+    await Status("volume-only pairing cannot move pointer", http.GetAsync("pad"), 403);
+    clients.Allow(otherDigest, Access.Controls);
+    async Task<Panel> Page(string page) => (await http.GetFromJsonAsync<Panel>(page))!;
+    Task<HttpResponseMessage> Change(Panel state, string id, int? value = null, string target = "main") =>
+        value == null ? http.PostAsJsonAsync("control", new {state.Ticket, id, target}) :
+                        http.PostAsJsonAsync("control", new {state.Ticket, id, value, target});
+    var view = await Page("controls");
+    Check("control permission excludes shutdown", !view.Items.Any(x => x.Id == "shutdown"));
+    var cycle = examples.GetProperty("cycle").Deserialize<Selection>(json)!;
+    var adjustment = examples.GetProperty("adjust").Deserialize<Selection>(json)!;
+    Check("shared controls and display examples",
+        examples.GetProperty("controls").Deserialize<Panel>(json)!.Ticket == cycle.Ticket &&
+        examples.GetProperty("display").Deserialize<Panel>(json)!.Items.Single().Target == adjustment.Target &&
+        examples.GetProperty("move").Deserialize<PadEvent>(json)!.Ticket == examples.GetProperty("pad").Deserialize<Receipt>(json)!.Ticket);
+    Task<HttpResponseMessage> Cycle(Panel page) => http.PostAsJsonAsync("control", new {page.Ticket, cycle.Id});
+    var prior = await Read();
+    await Status("cycle", Cycle(view), 200);
+    await Status("duplicate cycle", Cycle(view), 409);
+    Check("one toggle only", source.Changes == 1);
+    await Status("old Crown write after Watch cycle", Turn(prior, 90), 409);
+    Check("Watch cycle keeps new level", (await Read()).Volume == 9 && fake.State.Id != prior.OutputId);
+    view = await Page("controls");
+    fake.State = fake.State with { Id = prior.OutputId };
+    await Status("reject Watch cycle after external switch", Cycle(view), 409);
+    view = await Page("display");
+    await Status("wrong target", Change(view, "brightness", 20, "other"), 409);
+    view = await Page("display");
+    source.Value = 31;
+    await Status("reject stale brightness after tray edit", Change(view, "brightness", 50), 409);
+    view = await Page("display");
+    source.Display = "other";
+    await Status("reject selected monitor swap", Change(view, "brightness", 40), 409);
+    source.Display = "main";
+    await Status("invalid display value", Change(await Page("display"), "brightness", 101), 400);
+    await Status("apply display value", Change(await Page("display"), "brightness", 38), 200);
+    Check("correct absolute brightness", source.Value == 38);
+    await Status("unavailable dim", Change(await Page("display"), "dim", 5), 409);
+    await Status("no power via selection", Change(await Page("controls"), "shutdown"), 400);
+    Task<HttpResponseMessage> Power(string action, string ticket) => http.PostAsJsonAsync("power", new {action,ticket});
+    async Task<string> Arm()
+    {
+        var snapshot = await Page("controls");
+        using var prepared = await Power("prepare", snapshot.Ticket!);
+        prepared.EnsureSuccessStatusCode();
+        return (await prepared.Content.ReadFromJsonAsync<Receipt>())!.Ticket;
+    }
+    await Status("power permission required", Power("prepare", view.Ticket!), 403);
+    clients.Allow(otherDigest, Access.Power);
+    var arm = await Arm();
+    await Status("cancel", Power("cancel", arm), 204);
+    await Status("cannot confirm canceled power", Power("confirm", arm), 409);
+    arm = await Arm();
+    time.Advance(6);
+    await Status("expired power", Power("confirm", arm), 409);
+    arm = await Arm();
+    clients.Allow(otherDigest, Access.Controls);
+    clients.Allow(otherDigest, Access.Power);
+    await Status("revoking access cancels challenge", Power("confirm", arm), 409);
+    Check("zero shutdown calls before valid confirmation", shutdowns == 0);
+    arm = await Arm();
+    await Status("fake shutdown only", Power("confirm", arm), 204);
+    await Status("no repeat shutdown", Power("confirm", arm), 409);
+    Check("one fake power call", shutdowns == 1);
+    var lease = (await http.GetFromJsonAsync<Receipt>("pad"))!;
+    Task<HttpResponseMessage> Pad(string action, Receipt r) => http.PostAsJsonAsync("pad", new {r.Ticket, action});
+    await Status("unknown pointer action", Pad("keyboard", lease), 400);
+    using var press = await Pad("down", lease);
+    press.EnsureSuccessStatusCode();
+    await Status("no duplicate pointer press", Pad("down", lease), 409);
+    time.Advance(2);
+    pad.Expire();
+    Check("timeout releases drag", inputs.SequenceEqual(["down","up"]));
+    await Status("no input after expiry", Pad("click", (await press.Content.ReadFromJsonAsync<Receipt>())!), 409);
+    lease = (await http.GetFromJsonAsync<Receipt>("pad"))!;
+    await Status("new drag", Pad("down", lease), 200);
+    clients.Revoke(otherDigest);
+    Check("revocation releases drag", inputs.SequenceEqual(["down","up","down","up"]));
+    await Status("revoked pointer session", http.GetAsync("pad"), 401);
+    var held = new List<string>();
+    using var exiting = new Trackpad(time, (action, _, _) => { held.Add(action); return true; });
+    var (_, session) = exiting.Handle("watch", null, () => true);
+    exiting.Handle("watch", new(session!.Ticket, "down"), () => true);
+    exiting.Dispose();
+    exiting.Dispose();
+    Check("exit releases drag synchronously and only once", held.SequenceEqual(["down", "up"]));
+    Check("closed trackpad refuses input", exiting.Handle("watch", null, () => true).Item1 == 403);
     Console.WriteLine($"{passed} Watch checks passed. Real loopback HTTPS, simulated Windows output.");
 }
 finally { await host.StopAsync(); }
@@ -215,5 +309,32 @@ sealed class FakeOutput : IOutputControl
             SwitchBackBeforeReadback = false;
         }
         return true;
+    }
+}
+
+sealed class FakePanel(FakeOutput output) : IPanelSource
+{
+    public string Display = "main";
+    public int Value = 40;
+    public int Changes;
+    public Task<Panel> Read(string page) => Task.FromResult(page == "display" ?
+        new Panel([new Choice("brightness","Brightness", null, Value, 0, 100, Display)], "Test screen") :
+        new Panel([new Choice("cycle","Switch output", Binding: output.State.Id)]));
+    public Task<bool> Apply(Choice item, int? value, Func<bool> current)
+    {
+        if (!current()) return Task.FromResult(false);
+        if (item.Id == "cycle")
+        {
+            var previous = output.State;
+            AudioCycle.TrySwitchNext([1, 2], previous.Id == "A" ? 1 : 2, previous.Id,
+                slot => [slot == 1 ? "A" : "B"], id =>
+                {
+                    output.State = new(id, "Other", 9, false, previous.Generation + 1);
+                    return true;
+                });
+        }
+        if (value != null) Value = value.Value;
+        Changes++;
+        return Task.FromResult(true);
     }
 }

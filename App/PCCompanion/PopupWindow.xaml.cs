@@ -608,6 +608,7 @@ public partial class PopupWindow : Window
 
         if (changed)
         {
+            _watchDisplayRevision++;
             _lastKnownBrightness = null;
             _dimRevealed = false;
             _brightnessCapturing = _sdrCapturing = _dimCapturing = false;
@@ -767,6 +768,7 @@ public partial class PopupWindow : Window
         try
         {
             var hdr = HdrDetector.GetAdvancedColorState(display);
+            _watchDisplayRevision++;
             if (hdr.Supported) await SetHdrState(display.Id, !hdr.Enabled);
         }
         catch (Exception ex) { Logger.Log($"ToggleHdr: {ex.Message}"); }
@@ -778,7 +780,7 @@ public partial class PopupWindow : Window
         }
     }
 
-    private async Task DoToggleAutoHdr()
+    private async Task DoToggleAutoHdr(bool? expected = null)
     {
         // Auto HDR only applies when HDR is on; bail quietly otherwise (the UI button
         // is dimmed in that state, but a command could still arrive).
@@ -789,7 +791,8 @@ public partial class PopupWindow : Window
             if (!hdrOn) return;
 
             var current = await Task.Run(() => AutoHdrService.GetState());
-            if (current == AutoHdrService.State.Unknown) return;
+            if (current == AutoHdrService.State.Unknown ||
+                (expected.HasValue && (current == AutoHdrService.State.On) != expected.Value)) return;
 
             var error = await Task.Run(() => AutoHdrService.Toggle(current));
             if (error is not null)
@@ -1317,7 +1320,7 @@ public partial class PopupWindow : Window
 
     // Toggles Couch Mode on/off. Safe to call from the tray/CLI even while the popup
     // is hidden (only touches window-owned UI elements, never Activates/Shows).
-    public async Task RunCouchToggle()
+    public async Task RunCouchToggle(Func<bool>? stillRequested = null)
     {
         if (!AppSettings.Current.Couch.Configured)  // not set up yet — leave the pill in its "Setup" state
         {
@@ -1332,6 +1335,7 @@ public partial class PopupWindow : Window
         try
         {
             await RecalculateModeStatusFromRealState();
+            if (stillRequested != null && !stillRequested()) return;
             var couch = AppSettings.Current.Couch;
 
             if (!couch.Active)
@@ -1364,7 +1368,7 @@ public partial class PopupWindow : Window
     }
 
     // Toggles Morning Mode on/off. Mirror of RunCouchToggle.
-    public async Task RunMorningToggle()
+    public async Task RunMorningToggle(Func<bool>? stillRequested = null)
     {
         if (!AppSettings.Current.Morning.Configured)  // not set up yet — leave the pill in its "Setup" state
         {
@@ -1379,6 +1383,7 @@ public partial class PopupWindow : Window
         try
         {
             await RecalculateModeStatusFromRealState();
+            if (stillRequested != null && !stillRequested()) return;
             var morning = AppSettings.Current.Morning;
 
             if (!morning.Active)
@@ -1882,6 +1887,7 @@ public partial class PopupWindow : Window
             UpdateDimRow();
             return;
         }
+        _watchDisplayRevision++;
         bool applied = _dimmer.SetLevel(display, pct);
         if (updateSlider || !applied) UpdateDimRow();
         else DimValueLabel.Text = $"{pct}%";
@@ -1891,6 +1897,7 @@ public partial class PopupWindow : Window
     private void QueueBrightnessSet(string displayId, int pct)
     {
         _requestedBrightness[displayId] = pct;
+        _watchDisplayRevision++;
         _pendingBrightness[displayId] = pct;
         if (!_brightnessSetInProgress) _ = RunBrightnessSetQueueAsync();
     }
@@ -1968,6 +1975,7 @@ public partial class PopupWindow : Window
         SdrValueLabel.Text = $"{val:F1}";
         _suppressSliders = false;
 
+        _watchDisplayRevision++;
         _pendingSdr[display.Id] = val;
         if (!_sdrSetInProgress) _ = RunSdrSetQueueAsync();
         return Task.CompletedTask;

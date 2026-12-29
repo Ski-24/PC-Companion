@@ -11,12 +11,14 @@ using System.Text.Json.Serialization;
 
 namespace PCCompanion.Watch;
 
-internal sealed class WatchServer(Pairings clients, AudioControl control, Func<IPAddress, bool> allowed)
+internal sealed class WatchServer(Pairings clients, AudioControl control, Func<IPAddress, bool> allowed,
+    ControlPanel? panel = null, Trackpad? pad = null)
 {
     public const int Port = 47832;
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
     };
 
@@ -87,7 +89,10 @@ internal sealed class WatchServer(Pairings clients, AudioControl control, Func<I
                 response.StatusCode = clients.Request(pair.Digest);
                 return;
             }
-            if (request.Path.Value != "/v1/audio" || (!post && request.Method != "GET"))
+            string path = request.Path.Value ?? "";
+            bool extra = panel != null && (post ? path is "/v1/control" or "/v1/power" or "/v1/pad" :
+                path is "/v1/controls" or "/v1/display" or "/v1/windows" or "/v1/pad");
+            if ((!extra && path != "/v1/audio") || (!post && request.Method != "GET"))
             {
                 response.StatusCode = 404;
                 return;
@@ -96,6 +101,31 @@ internal sealed class WatchServer(Pairings clients, AudioControl control, Func<I
             if (auth != 200)
             {
                 response.StatusCode = auth;
+                return;
+            }
+
+            if (extra)
+            {
+                bool Valid() => !context.RequestAborted.IsCancellationRequested && allowed(peer) &&
+                    clients.Authorize(request.Headers.Authorization.ToString(), out _) == 200 &&
+                    clients.Permission(client) >= Access.Controls;
+                bool Power() => Valid() && clients.Permission(client) == Access.Power;
+                if (!Valid()) { response.StatusCode = 403; return; }
+
+                int code;
+                object? body;
+                if (path == "/v1/pad" && pad != null)
+                    (code, body) = pad.Handle(client, post ? await Body<PadEvent>(request) : null, Valid);
+                else if (path == "/v1/power")
+                    (code, body) = panel!.Power(client, await Body<PowerRequest>(request), Power);
+                else if (path == "/v1/control")
+                    (code, body) = await panel!.Change(client, await Body<Selection>(request), Valid, Power());
+                else if (path != "/v1/pad")
+                    (code, body) = (200, await panel!.Read(client, path[4..], Power()));
+                else (code, body) = (404, null);
+                if (!Valid()) { response.StatusCode = 403; return; }
+                response.StatusCode = code;
+                if (body != null) await response.WriteAsJsonAsync(body, Json, context.RequestAborted);
                 return;
             }
 

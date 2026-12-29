@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+using static PCCompanion.PointerInput;
 
 namespace PCCompanion;
 
@@ -9,13 +9,6 @@ internal sealed class DualSenseTouchpad
     private const double PointerScale = 0.6;
     private const double WheelScale = 0.75;
     private const int MinimumWheelDelta = 8;
-    private const uint MouseMove = 0x0001;
-    private const uint LeftDown = 0x0002;
-    private const uint LeftUp = 0x0004;
-    private const uint VerticalWheel = 0x0800;
-    private const uint HorizontalWheel = 0x1000;
-    private static readonly int InputSize = Marshal.SizeOf<MouseInput>();
-
     internal enum Gesture { Move, Scroll, Click }
 
     private readonly Dictionary<nint, SurfaceState> _devices = new();
@@ -161,31 +154,4 @@ internal sealed class DualSenseTouchpad
         public DualSenseTouchContact PointerOrigin;
         public double RemainderX, RemainderY;
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MouseInput
-    {
-        // INPUT's mouse member is the largest union member.
-        // Explicit alignment places the mouse member at offset 8 on x64.
-        public uint Type;
-        public MouseData Data;
-
-        public int X { set => Data.X = value; }
-        public int Y { set => Data.Y = value; }
-
-        public static MouseInput WithFlags(uint flags, int wheelDelta = 0) =>
-            new() { Data = new() { Flags = flags, WheelDelta = unchecked((uint)wheelDelta) } };
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MouseData
-    {
-        public int X, Y;
-        public uint WheelDelta, Flags, Time;
-        public nuint ExtraInfo;
-    }
-
-    [DllImport("user32.dll")] private static extern uint SendInput(uint count, ref MouseInput input, int size);
-    [DllImport("user32.dll")] private static extern uint SendInput(uint count, [In] MouseInput[] inputs, int size);
-    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
 }
