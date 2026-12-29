@@ -1,0 +1,72 @@
+name: Build Watch preview installer
+on:
+  push:
+    branches: [build/watch-preview-1.1]
+permissions:
+  contents: read
+jobs:
+  installer:
+    runs-on: windows-2025
+    timeout-minutes: 16
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '8.0.428'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Windows regression tests (fake audio, input and power)
+        run: |
+          dotnet new globaljson --sdk-version 8.0.428 --roll-forward disable
+          if ($LASTEXITCODE) { throw 'SDK selection failed' }
+          foreach ($test in Get-ChildItem Tests -Directory) {
+            dotnet run --project $test.FullName -c Release
+            if ($LASTEXITCODE) { throw "Failed $($test.Name)" }
+          }
+      - name: Build tray and Stream Deck plugin
+        run: |
+          dotnet publish App\PCCompanion\PCCompanion.csproj -r win-x64 -c Release --self-contained -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o publish
+          if ($LASTEXITCODE) { throw 'Windows build failed' }
+          Set-Location StreamDeckPlugin
+          npm ci --no-fund --no-audit
+          if ($LASTEXITCODE) { throw 'Plugin restore failed' }
+          npm run build
+      - name: Build the per-user Inno Setup installer
+        run: |
+          $download = Join-Path $env:RUNNER_TEMP 'inno.exe'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe' -OutFile $download
+          if ((Get-FileHash $download).Hash -ne '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732') { throw 'Inno Setup checksum mismatch' }
+          $tools = Join-Path $env:RUNNER_TEMP 'inno6'
+          $compiler = Start-Process $download -ArgumentList "/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$tools`"" -Wait -PassThru
+          if ($compiler.ExitCode) { throw 'Compiler installation failed' }
+          & "$tools\ISCC.exe" /Qp /FPCCompanion-Setup-1.0.37-Watch-Preview Installer\PCCompanion.iss
+          if ($LASTEXITCODE) { throw 'Inno Setup failed' }
+      - name: Check a fresh install and tray launch on this Windows runner
+        run: |
+          $setup = Get-Item 'Installer\Output\PCCompanion-Setup-1.0.37-Watch-Preview.exe'
+          Write-Host "Installer SHA256 $((Get-FileHash $setup.FullName).Hash)"
+          $process = Start-Process $setup.FullName -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="!desktopicon,!startup,!streamdeck"' -PassThru
+          if (!$process.WaitForExit(120000) -or $process.ExitCode) { throw 'Test install failed' }
+          $dir = Join-Path $env:LOCALAPPDATA 'PC Companion'
+          foreach ($file in Get-ChildItem publish -File | Where-Object Extension -in '.exe','.dll') {
+            if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash (Join-Path $dir $file.Name)).Hash) { throw "Mismatch $($file.Name)" }
+          }
+          Start-Sleep -Seconds 8
+          $tray = Get-Process PCCompanion -ErrorAction Stop | Where-Object Path -eq (Join-Path $dir 'PCCompanion.exe')
+          if (!$tray) { throw 'Installed tray did not launch' }
+          if (Get-NetTCPConnection -LocalPort 47832 -State Listen -ErrorAction SilentlyContinue) { throw 'Unexpected listener on a clean install' }
+          Write-Host 'Installed files verified. Tray running. Remote off by default.'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Watch-Setup
+          path: Installer/Output/PCCompanion-Setup-1.0.37-Watch-Preview.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
