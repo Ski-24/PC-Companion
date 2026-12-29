@@ -13,6 +13,7 @@ class PrayerTimesModule : IDisposable
     private DispatcherTimer? _ticker;
     private PrayerDailyData? _today;
     private PrayerDailyData? _tomorrow;
+    private PrayerDailyData[] _schedule = [];
 
     private DateTime _lastCheck;
 
@@ -45,8 +46,8 @@ class PrayerTimesModule : IDisposable
     public void ResetAlarmClock() =>
         _lastCheck = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, _tz);
 
-    public IEnumerable<(string Name, long At)> UpcomingIqamas() =>
-        PrayerAlarm.Upcoming(DateTimeOffset.UtcNow, _tz, _today, _tomorrow);
+    public IEnumerable<(string Name, long At, bool Calculated)> UpcomingIqamas() =>
+        PrayerAlarm.Upcoming(DateTimeOffset.UtcNow, _tz, _schedule);
 
     public async Task InitializeAsync()
     {
@@ -63,15 +64,16 @@ class PrayerTimesModule : IDisposable
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, _tz));
 
         // Prefer the official online times for today (Qatar); fall back to the calculation
-        // when offline / unavailable. Tomorrow is always calculated — it's only needed for
-        // the after-Isha "next is tomorrow's Fajr" line and the official endpoint is today-only.
+        // when offline / unavailable. Tomorrow's Fajr and the remaining
+        // offline reminders use the configured calculation and Iqama offsets.
         PrayerDailyData? data = null;
         if (_online is not null)
             data = await _online.TryGetTodayAsync(today);
         if (_disposed) return;
 
-        _today    = data ?? _calc.GetForDate(today);
-        _tomorrow = _calc.GetForDate(today.AddDays(1));
+        _schedule = PrayerAlarm.Schedule(today, data ?? _calc.GetForDate(today), _calc.GetForDate);
+        _today = _schedule[0];
+        _tomorrow = _schedule[1];
     }
 
     private void StartTicker()

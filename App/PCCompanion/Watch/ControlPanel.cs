@@ -7,7 +7,7 @@ internal sealed record Choice(string Id, string Label, bool? On = null, int? Val
     int? Min = null, int? Max = null, string? Target = null,
     [property: JsonIgnore] string? Binding = null);
 
-internal sealed record IqamaTime(string Name, long At);
+internal sealed record IqamaTime(string Name, long At, bool Calculated = false);
 internal sealed record IqamaPlan(bool Enabled, IqamaTime[] Times);
 
 internal sealed record RemoteTheme(string Name, string Background, string Card, string Button, string Text, string Accent);

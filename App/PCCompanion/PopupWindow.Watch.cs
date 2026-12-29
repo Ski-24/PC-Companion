@@ -18,7 +18,7 @@ public partial class PopupWindow : IPanelSource
         {
             bool enabled = PrayerAlarm.Volume(AppSettings.Current) > 0;
             var times = enabled && _prayerModule != null
-                ? _prayerModule.UpcomingIqamas().Select(p => new IqamaTime(p.Name, p.At)).ToArray()
+                ? _prayerModule.UpcomingIqamas().Select(p => new IqamaTime(p.Name, p.At, p.Calculated)).ToArray()
                 : Array.Empty<IqamaTime>();
             var s = AppSettings.Current;
             return panel with { Iqama = new(enabled, times), Theme = Palette(s.Theme), Use24Hour = s.Prayer.Use24Hour };

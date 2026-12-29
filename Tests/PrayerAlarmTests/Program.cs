@@ -64,4 +64,33 @@ Check("Watch and Windows use the same prayer location", upcoming[0].Name == "Dhu
 Check("Watch receives tomorrow's local prayer across midnight", upcoming[1].At == reference.AddMinutes(1090).ToUnixTimeSeconds());
 Check("no replay at the boundary", !PrayerAlarm.Upcoming(reference.AddMinutes(75), zone, day).Any());
 
+var start = new DateOnly(2026, 12, 29);
+var midnight = new DateTimeOffset(2026, 12, 29, 0, 0, 0, zone.BaseUtcOffset);
+PrayerDailyData Fixture(DateOnly date) => new()
+{
+    Date = date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+    Source = "calculated",
+    Prayers = new[] { "05:10", "12:15", "15:30", "17:10", "19:45" }.Select((string time, int i) =>
+        new PrayerEntry { Name = i == 0 ? "Fajr" : $"Prayer{i}", Iqama = time }).ToList()
+};
+var official = Fixture(start);
+official.Source = "MOI Qatar";
+official.Prayers[0].Iqama = "05:22";
+var days = PrayerAlarm.Schedule(start, official, Fixture);
+var offline = PrayerAlarm.Upcoming(midnight, zone, days).ToArray();
+Check("today uses the published time plus offset", !offline[0].Calculated &&
+    offline[0].At == midnight.AddMinutes(322).ToUnixTimeSeconds());
+Check("tomorrow's Fajr is calculated for the next local date", offline[5].Calculated &&
+    offline[5].Name == "Fajr" && offline[5].At == midnight.AddDays(1).AddMinutes(310).ToUnixTimeSeconds());
+Check("12 local days span New Year", offline.Length == 60 && days[^1].Date == "2027-01-09");
+Check("stale data cannot replay during rollover", PrayerAlarm.Upcoming(midnight.AddDays(1), zone, days).Count() == 55);
+var tomorrowOfficial = Fixture(start.AddDays(1));
+tomorrowOfficial.Source = "MOI Qatar";
+tomorrowOfficial.Prayers[0].Iqama = "05:20";
+var updated = PrayerAlarm.Upcoming(midnight.AddDays(1), zone,
+    PrayerAlarm.Schedule(start.AddDays(1), tomorrowOfficial, Fixture)).ToArray();
+Check("refresh replaces the forecast with official Fajr", updated.Length == 60 &&
+    updated[0].At == midnight.AddDays(1).AddMinutes(320).ToUnixTimeSeconds() &&
+    !updated.Any(x => x.At == offline[5].At));
+
 Console.WriteLine($"{passed} prayer alarm tests passed.");
