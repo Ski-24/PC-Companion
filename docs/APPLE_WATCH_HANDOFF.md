@@ -1,5 +1,11 @@
 # PC Companion for Apple Watch 1.1 (4)
 
+## Windows 1.0.38 installer
+
+Download [PCCompanion-Setup-1.0.38.exe](https://github.com/Ski-24/PC-Companion/releases/download/v1.0.38/PCCompanion-Setup-1.0.38.exe) on the Windows PC. Exit the tray app, run the installer under the same Windows user, then open **Apple Watch**, select the existing pairing and choose **Allow controls and trackpad**. For new pairings, follow the fingerprint instructions below. Use the installed path under `%LOCALAPPDATA%\PC Companion` for any scoped firewall rule. This installer includes the 1.0.37 window changes.
+
+## Earlier portable development build
+
 **Start on Windows.** The Watch update is installed. The existing volume-only tray still handles audio. The other pages require the matching Windows build. Keep your pairing.
 
 1. Copy the whole `PC-Companion-Watch-1.1` folder from the USB to a **new local folder**. Keep the previous build. Back up `%LOCALAPPDATA%\PCCompanion\Config` locally. Right-click the old PC Companion tray icon and choose **Exit**.

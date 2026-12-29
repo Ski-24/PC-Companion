@@ -100,7 +100,7 @@ and the Couch/Morning scenes:
   <img src="docs/screenshots/settings-detail.png" alt="Settings expanded" height="800">
 </p>
 
-## Apple Watch remote (development branch)
+## Apple Watch remote
 
 The watch-only app connects directly to the tray on a trusted Private home network.
 Remote access starts off. Open **Apple Watch** in the tray menu to enable it and
@@ -109,7 +109,7 @@ and choose **Allow controls and trackpad** for output switching, playback, displ
 controls, shortcuts, window moves and a touch surface. Shutdown has a separate
 permission and confirmation.
 
-Use the matching Windows and watchOS builds from this branch.
+Install PC Companion 1.0.38 or newer on Windows. The watch-only app is built separately in Xcode from the Watch folder.
 See the [setup and hardware test guide](docs/APPLE_WATCH_HANDOFF.md) and
 [protocol, reuse decisions and test commands](docs/APPLE_WATCH_CHECKS.md).
 
