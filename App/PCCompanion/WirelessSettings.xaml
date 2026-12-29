@@ -1,0 +1,67 @@
+<UserControl x:Class="PCCompanion.WirelessSettings" x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Width="388" Foreground="{DynamicResource TextBrush}" FontSize="12">
+    <UserControl.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Margin" Value="0,7,6,0"/>
+            <Setter Property="Padding" Value="12,7"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Body" CornerRadius="8" Padding="{TemplateBinding Padding}"
+                                Background="{DynamicResource BtnBrush}">
+                            <ContentPresenter HorizontalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Body" Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Body" Property="Opacity" Value="0.8"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+    <Border Background="{DynamicResource CardBrush}" Padding="14,12" CornerRadius="10">
+        <StackPanel>
+            <TextBlock Text="Private home network" FontWeight="SemiBold"/>
+            <ComboBox x:Name="Networks" DisplayMemberPath="Label" Padding="6" Margin="0,6,0,0"/>
+            <StackPanel Orientation="Horizontal">
+                <Button x:Name="Toggle" Click="OnToggle"/>
+                <Button x:Name="Refresh" Content="Refresh networks" Click="OnRefresh"/>
+            </StackPanel>
+            <TextBlock x:Name="Status" TextWrapping="Wrap" Margin="0,8,0,0" Foreground="{DynamicResource BlueBrush}"/>
+            <StackPanel x:Name="PairPanel" Visibility="Collapsed">
+                <TextBlock Text="PC address" FontWeight="SemiBold" Margin="0,10,0,0"/>
+                <TextBlock x:Name="Address" FontSize="22" FontFamily="Consolas" FontWeight="Bold"
+                           Foreground="{DynamicResource GoodBrush}"/>
+                <Button x:Name="Pair" HorizontalAlignment="Left" Click="OnPair"/>
+                <StackPanel x:Name="Verification" Visibility="Collapsed">
+                    <TextBlock Text="Enter the address on your device and match all six groups." TextWrapping="Wrap" Margin="0,10,0,4"/>
+                    <TextBlock x:Name="Fingerprint" FontFamily="Consolas" FontWeight="Bold" FontSize="16"/>
+                    <TextBlock x:Name="Code" FontWeight="SemiBold" Margin="0,6,0,4"/>
+                    <TextBlock Text="Only approve a matching code. This allows volume, controls, trackpad and PC shutdown." TextWrapping="Wrap"/>
+                    <Button x:Name="Approve" Content="Approve full access" HorizontalAlignment="Left"
+                            Foreground="{DynamicResource GoodBrush}" Click="OnApprove"/>
+                </StackPanel>
+                <TextBlock x:Name="Count" FontWeight="SemiBold" Margin="0,12,0,6"/>
+                <ComboBox x:Name="Devices" DisplayMemberPath="Label" Padding="6" SelectionChanged="OnDeviceChanged"/>
+                <StackPanel x:Name="AccessRow" Margin="0,6,0,0">
+                    <ComboBox x:Name="Levels" Padding="6" SelectionChanged="OnLevelChanged">
+                        <ComboBoxItem Content="Volume and mute only"/>
+                        <ComboBoxItem Content="Controls and trackpad, no shutdown"/>
+                        <ComboBoxItem Content="Full access including PC shutdown"/>
+                    </ComboBox>
+                    <Button x:Name="Revoke" Content="Revoke device" Click="OnRevoke"
+                            Foreground="{DynamicResource BadBrush}" HorizontalAlignment="Left"/>
+                </StackPanel>
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</UserControl>

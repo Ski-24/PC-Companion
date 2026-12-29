@@ -50,7 +50,8 @@ Check("shared turn and tap examples", examples.GetProperty("turn").Deserialize<A
 
 var time = new Clock();
 string[] stored = [];
-var clients = new Pairings([], (devices, _) => stored = devices, time);
+Dictionary<string, Access> grants = [];
+var clients = new Pairings([], (devices, levels) => (stored, grants) = (devices, levels), time);
 var fake = new FakeOutput();
 void ExerciseCycle(string phase)
 {
@@ -91,7 +92,7 @@ try
         Console.WriteLine("READY " + WatchServer.Fingerprint(key));
         for (int i = 0; i < 600; i++)
         {
-            if (clients.Pending is { } code && clients.Approve(code)) clients.Allow(code, Access.Power);
+            if (clients.Pending is { } code) clients.Approve(code);
             await Task.Delay(100);
         }
         return;
@@ -132,6 +133,16 @@ try
     http.DefaultRequestHeaders.Authorization = new("Bearer", secret);
     await Status("pending Watch cannot control audio", http.GetAsync("audio"), 202);
     Check("no access before approval", fake.Reads == 0 && clients.Approve(digest) && stored.SequenceEqual([digest]));
+    Check("one approval persists full access", grants.GetValueOrDefault(digest) == Access.Power &&
+        clients.Permission(digest) == Access.Power && !clients.IsOpen);
+    Check("full access survives restart", new Pairings(stored, (_, _) => { }, time, grants).Permission(digest) == Access.Power);
+    Check("legacy pairing stays restricted", new Pairings(stored, (_, _) => { }, time).Permission(digest) == Access.Volume);
+    var unsavedPairing = new Pairings([], (_, _) => throw new IOException(), time);
+    unsavedPairing.Open();
+    unsavedPairing.Request(digest);
+    try { unsavedPairing.Approve(digest); } catch (IOException) { }
+    Check("failed persistence grants no access", unsavedPairing.Devices.Length == 0 && unsavedPairing.Pending == digest &&
+        unsavedPairing.Permission(digest) == Access.Volume);
     allowed = false;
     await Status("network change blocks existing connection", http.GetAsync("audio"), 403);
     allowed = true;
@@ -186,13 +197,19 @@ try
     string other = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     string otherDigest = Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(other)));
     clients.Open();
+    clients.Allow(digest, Access.Controls);
     Check("approve a second Watch", clients.Request(otherDigest) == 202 && clients.Approve(otherDigest));
+    Check("approval preserves first device restrictions", grants[digest] == Access.Controls && grants[otherDigest] == Access.Power);
     clients.Revoke(digest);
+    Check("revocation removes grant", !grants.ContainsKey(digest));
     await Status("revoked read", http.GetAsync("audio"), 401);
     await Status("revoked mutation", Turn(before, 100), 401);
     Check("revocation persisted", stored.SequenceEqual([otherDigest]));
     http.DefaultRequestHeaders.Authorization = new("Bearer", other);
     await Status("other Watch still paired", http.GetAsync("audio"), 200);
+    await Status("full access includes controls immediately", http.GetAsync("controls"), 200);
+    clients.Allow(otherDigest, Access.Volume);
+    Check("later limit persists", new Pairings(stored, (_, _) => { }, time, grants).Permission(otherDigest) == Access.Volume);
     await Status("volume-only pairing cannot use controls", http.GetAsync("controls"), 403);
     await Status("volume-only pairing cannot move pointer", http.GetAsync("pad"), 403);
     clients.Allow(otherDigest, Access.Controls);

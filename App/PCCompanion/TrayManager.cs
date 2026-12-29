@@ -11,7 +11,6 @@ sealed class TrayManager : IDisposable
     private bool _suppressShow;
     private DiagnosticsWindow? _diag;
     private readonly Watch.WatchRemote _watch;
-    private WatchWindow? _watchWindow;
     private UpdateService.UpdateInfo? _pendingUpdate;   // set when a check finds one
     private readonly DispatcherTimer _updateTimer = new() { Interval = TimeSpan.FromMinutes(3) };
     private bool _checkingForUpdates;
@@ -26,6 +25,7 @@ sealed class TrayManager : IDisposable
             {
                 if (!_disposed) _popup.OnDefaultOutputChanged();
             })));
+        _popup.AttachWireless(_watch);
         _popup.IsVisibleChanged += OnPopupVisibilityChanged;
         _updateTimer.Tick += (_, _) => CheckForUpdates(interactive: false);
 
@@ -40,7 +40,6 @@ sealed class TrayManager : IDisposable
 
         var menu = new ContextMenuStrip();
         menu.Items.Add("Open PC Companion",   null, (_, _) => OpenPopup());
-        menu.Items.Add("Apple Watch…",        null, (_, _) => OpenWatch());
         menu.Items.Add("Diagnostics / About", null, (_, _) => OpenDiagnostics());
         menu.Items.Add("Check for Updates…",  null, (_, _) => CheckForUpdates(interactive: true));
         menu.Items.Add("Copy GitHub link",    null, (_, _) => CopyProjectLink());
@@ -130,14 +129,6 @@ sealed class TrayManager : IDisposable
         else                  _popup.ShowPopup();
     }
 
-    private void OpenWatch()
-    {
-        if (_watchWindow is not null) { _watchWindow.Activate(); return; }
-        _watchWindow = new WatchWindow(_watch);
-        _watchWindow.Closed += (_, _) => _watchWindow = null;
-        _watchWindow.Show();
-    }
-
     private void OpenDiagnostics()
     {
         if (_diag is not null) { _diag.Activate(); return; }
@@ -211,7 +202,7 @@ sealed class TrayManager : IDisposable
         _disposed = true;
         _updateTimer.Stop();
         _popup.IsVisibleChanged -= OnPopupVisibilityChanged;
-        _watchWindow?.Close();
+        _popup.DetachWireless();
         _watch.Dispose();
         _tray.Dispose();
     }

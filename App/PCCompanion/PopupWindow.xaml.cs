@@ -90,7 +90,33 @@ public partial class PopupWindow : Window
     private double  _dragOffsetY;
     private List<string>? _dragOrder;
 
-    private const double SettingsPanelH = 880;
+    private WirelessSettings? _wireless;
+
+    internal void AttachWireless(Watch.WatchRemote remote)
+    {
+        _wireless = new WirelessSettings(remote);
+        _wireless.SizeChanged += OnWirelessSizeChanged;
+    }
+
+    internal void DetachWireless()
+    {
+        if (_wireless == null) return;
+        _wireless.Stop();
+        _wireless.SizeChanged -= OnWirelessSizeChanged;
+        _wireless = null;
+    }
+
+    // The settings canvas has explicit positions. Refit its last section when
+    // a scan, pairing code or device list changes, without rebuilding controls.
+    private void OnWirelessSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!_settingsExpanded || !_sectionExpanded["Wireless"] || _wireless == null) return;
+        double height = Canvas.GetTop(_wireless) + e.NewSize.Height + 8;
+        if (Math.Abs(_settingsContentH - height) < 0.5) return;
+        _settingsContentH = height;
+        SettingsPanel.Height = Math.Max(1300, height);
+        AnimateSettingsHeight(height);
+    }
 
     // Collapsible settings sections (accordion). Each can be expanded/collapsed
     // independently; all start collapsed each session. The panel height is computed
@@ -101,6 +127,7 @@ public partial class PopupWindow : Window
         ["Theme"]   = false,
         ["Prayer"]  = false,
         ["Display"] = false,
+        ["Wireless"] = false,
     };
     private double _settingsContentH;
 
@@ -551,6 +578,7 @@ public partial class PopupWindow : Window
         // Instantly collapse settings (no animation needed when hiding)
         if (_settingsExpanded)
         {
+            _wireless?.Stop();
             _settingsExpanded      = false;
             SettingsToggleBtn.Text = "Settings";
             SettingsPanel.BeginAnimation(MaxHeightProperty, null);
@@ -1477,8 +1505,11 @@ public partial class PopupWindow : Window
 
         // Collapsing Settings also collapses every accordion section, so it reopens fresh.
         if (!_settingsExpanded)
+        {
+            _wireless?.Stop();
             foreach (var key in _sectionExpanded.Keys.ToList())
                 _sectionExpanded[key] = false;
+        }
 
         if (_settingsExpanded)
         {
@@ -1682,7 +1713,20 @@ public partial class PopupWindow : Window
         }
         y += 6;
 
+        Header("Wireless", "Wireless · iPhone & Apple Watch");
+        if (Exp("Wireless") && _wireless != null)
+        {
+            Canvas.SetLeft(_wireless, 16);
+            Canvas.SetTop(_wireless, y);
+            Add(_wireless);
+            _wireless.Start();
+            _wireless.Measure(new System.Windows.Size(388, double.PositiveInfinity));
+            y += _wireless.DesiredSize.Height;
+        }
+        else _wireless?.Stop();
+
         _settingsContentH = y + 8;
+        SettingsPanel.Height = Math.Max(1300, _settingsContentH);
     }
 
     // A clickable, collapsible section header (chevron + title). Tapping toggles the
@@ -1744,6 +1788,8 @@ public partial class PopupWindow : Window
         PopulateDropButtons();
         UpdatePrayerBtnStates();
         AnimateSettingsHeight(_settingsContentH);
+        if (key == "Wireless" && _sectionExpanded[key])
+            Dispatcher.BeginInvoke(new Action(() => _wireless?.BringIntoView()), DispatcherPriority.Loaded);
     }
 
     private void AnimateSettingsHeight(double target)

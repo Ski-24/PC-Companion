@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Page Include="../../App/PCCompanion/WirelessSettings.xaml" Link="WirelessSettings.xaml"/>
+    <Compile Include="../../App/PCCompanion/WirelessSettings.xaml.cs" Link="WirelessSettings.xaml.cs"/>
+    <Compile Include="../../App/PCCompanion/Watch/Pairings.cs" Link="Pairings.cs"/>
+  </ItemGroup>
+</Project>

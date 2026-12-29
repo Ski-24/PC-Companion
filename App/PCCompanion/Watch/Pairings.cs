@@ -86,7 +86,9 @@ internal sealed class Pairings(IEnumerable<string> saved, Action<string[], Dicti
         lock (_gate)
         {
             if (!IsOpen || _pending != displayed || _pending == null) return false;
-            Save([.. _approved, displayed]);
+            // Persist membership and its initial grant together. An older
+            // pairing without a saved grant remains volume-only.
+            Save([.. _approved, displayed], displayed);
             Close();
             return true;
         }
@@ -98,9 +100,10 @@ internal sealed class Pairings(IEnumerable<string> saved, Action<string[], Dicti
         Changed?.Invoke(digest);
     }
 
-    private void Save(string[] next)
+    private void Save(string[] next, string? newlyApproved = null)
     {
         var permissions = _permissions.Where(p => next.Contains(p.Key)).ToDictionary();
+        if (newlyApproved != null) permissions[newlyApproved] = Access.Power;
         persist(next, permissions);
         _permissions = permissions;
         _approved = next;

@@ -1,6 +1,6 @@
-# PC Companion 1.0.41 and Apple Watch 1.4 (8)
+# PC Companion 1.0.42 and Apple Watch 1.4 (8)
 
-Download [PCCompanion-Setup-1.0.41.exe](https://github.com/Ski-24/PC-Companion/releases/download/v1.0.41/PCCompanion-Setup-1.0.41.exe) on Windows. Exit the old tray app and run Setup under the same Windows user. For an existing pairing choose **Apple Watch** in the tray, select the Watch and choose **Allow controls and trackpad**. New pairings start with volume and mute. Watch installation uses the separate [Xcode project](../Watch/PCCompanion.xcodeproj).
+Download [PCCompanion-Setup-1.0.42.exe](https://github.com/Ski-24/PC-Companion/releases/download/v1.0.42/PCCompanion-Setup-1.0.42.exe) on Windows. Exit the old tray app and run Setup under the same Windows user. Left-click the PC Companion icon and choose **Settings → Wireless**. Upgrading keeps existing device permissions. For an older restricted device, select its code and choose **Full access including PC shutdown**. New devices get full access with a single matching-code approval. Watch installation uses the separate [Xcode project](../Watch/PCCompanion.xcodeproj).
 
 ## Swipe between pages
 
@@ -11,7 +11,7 @@ Download [PCCompanion-Setup-1.0.41.exe](https://github.com/Ski-24/PC-Companion/r
 | [Display](screenshots/watch-display-simulator.png) | Tap the monitor name, choose an addressable display, then select a level and turn the Crown. The PC tray and Stream Deck follow the selection. HDR, SDR, Auto HDR and dim retain the Windows rules. |
 | [Prayer](screenshots/watch-prayer-simulator.png) | Prayer countdown and Iqama alerts. Controller to mouse remains in Windows and Stream Deck. |
 | Windows | Move or return windows using the destinations offered by the PC. |
-| [Power](screenshots/watch-power-simulator.png) | Shut Down PC requires an extra per-Watch permission on the PC, a two-second hold, and a separate confirmation. Test only with fakes. |
+| [Power](screenshots/watch-power-simulator.png) | Shut Down PC requires full access on the PC, a two-second hold, and a separate confirmation. Test only with fakes. |
 
 In Playback open [Trackpad](screenshots/watch-trackpad-simulator.png). Tap for a click, slide to move, tap Right for right-click, or tap Drag then slide and lift to release. Scroll with the Crown. Tap the multiplier to adjust sensitivity. Done exits. The Watch automatically requests a new session after a brief interruption. Lift your finger and start a new gesture after recovery. No click or drag is retried.
 
@@ -27,16 +27,16 @@ $ip = Read-Host "PC address (IPv4) shown by PC Companion"
 New-NetFirewallRule -DisplayName "PC Companion Watch 1.4" -Direction Inbound -Action Allow -Profile Private -Program $exe -Protocol TCP -LocalAddress $ip -LocalPort 47832 -RemoteAddress LocalSubnet4
 ```
 
-For a changed address, tap Connected or PC settings and save the new IP. For a **new pairing only**, open pairing on the PC for two minutes, enter its IP on the Watch and verify all six fingerprint groups before tapping Matches. Approve the identical eight-character Watch code on the PC.
+For a changed address, tap Connected or PC settings and save the new IP. For a **new pairing only**, open pairing on the PC for two minutes, enter its IP on the Watch and verify all six fingerprint groups before tapping Matches. Check the eight-character device code, then select **Approve full access** on the PC.
 
-To roll back, select **Limit to volume and mute** or **Disable remote**, exit the tray and run the [previous installer](https://github.com/Ski-24/PC-Companion/releases/tag/v1.0.40). Revoking deletes that Watch's access. If you created the new rule, remove it with `Remove-NetFirewallRule -DisplayName "PC Companion Watch 1.4"`. For the original Watch code use the local `feature/watch-volume-m1` branch in a separate worktree.
+To roll back, select **Volume and mute only** or **Disable remote**, exit the tray and run the [previous installer](https://github.com/Ski-24/PC-Companion/releases/tag/v1.0.41). Revoking deletes that Watch's access. If you created the new rule, remove it with `Remove-NetFirewallRule -DisplayName "PC Companion Watch 1.4"`. For the original Watch code use the local `feature/watch-volume-m1` branch in a separate worktree.
 
 ## Reproduce and verify
 
-Version 1.0.41 starts at 1.0.40 commit `6dcaaa4`. See [API examples](watch-v1.json) and [test commands](APPLE_WATCH_CHECKS.md). Windows PowerShell with Git and .NET 8 in a fresh folder follows.
+Version 1.0.42 starts at 1.0.41 commit `6875de8`. See [API examples](watch-v1.json) and [test commands](APPLE_WATCH_CHECKS.md). Windows PowerShell with Git and .NET 8 in a fresh folder follows.
 
 ```powershell
-git clone --branch v1.0.41 --single-branch https://github.com/Ski-24/PC-Companion.git watch-src
+git clone --branch v1.0.42 --single-branch https://github.com/Ski-24/PC-Companion.git watch-src
 Set-Location watch-src
 foreach ($test in Get-ChildItem Tests -Directory) {
     dotnet run --project $test.FullName -c Release
@@ -49,4 +49,4 @@ The owner confirmed volume, mute, external output changes, tray restart recovery
 
 **Next Codex prompt**
 
-> Verify 1.0.41 on the physical PC and Watch. Preserve pairing. Check mute and final levels after wake with iPhone nearby and Wi-Fi alone. In Chrome with full screen off, click a YouTube player and verify ± changes the video while the Windows master stays fixed. Focus Search and verify ± becomes unavailable. Switch outputs and displays mid-turn, compare playback and Stream Deck behavior, and check one real Iqama notification after lowering the wrist. Compare slow pointer strokes, drag release after interruption, click order and latency with the controller. Record wake time, final percentage error and any failures. Use fakes only for shutdown.
+> Verify 1.0.42 on the physical PC and Watch. Preserve pairing. Check mute and final levels after wake with iPhone nearby and Wi-Fi alone. In Chrome with full screen off, click a YouTube player and verify ± changes the video while the Windows master stays fixed. Focus Search and verify ± becomes unavailable. Switch outputs and displays mid-turn, compare playback and Stream Deck behavior, and check one real Iqama notification after lowering the wrist. Compare slow pointer strokes, drag release after interruption, click order and latency with the controller. Record wake time, final percentage error and any failures. Use fakes only for shutdown.
