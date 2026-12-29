@@ -230,7 +230,6 @@ public partial class PopupWindow : Window
 
     public void ShowPopup()
     {
-        if (!IsVisible) AppWindowMover.CaptureForeground();
         PositionWindow();
         // Pre-populate HDR state before the window becomes visible so there is no
         // intermediate "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬ÂÃƒâ€šÃ‚Â ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â·ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â·ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â·" flash. HdrDetector.IsEnabled() is a fast Win32
@@ -3060,9 +3059,10 @@ public partial class PopupWindow : Window
         AttachHelp(HdrHelp,    HelpHdr);
         AttachHelp(PrayerHelp, HelpPrayer);
         AttachHelp(MoveAppsHelp,
-            "Move All sends windows to the second display and opens minimized windows. " +
+            "Move All sends desktop apps to the second display. " +
             "Bring Back returns only the windows moved in this session. " +
-            "The active app, fullscreen windows and detected games stay put. " +
+            "Both directions include the active app and open minimized windows. " +
+            "Fullscreen windows and detected games stay put. " +
             "Some windowed games may go undetected.");
 
         HelpPopupBorder.MouseEnter += (_, _) => _helpHideTimer?.Stop();

@@ -27,46 +27,17 @@ internal static class AppWindowMover
     private const uint ProcessQueryLimitedInformation = 0x1000;
     private const uint MoveFlags = 0x0004 | 0x0010 | 0x0200 | 0x4000; // no z-order, no activation, async
     private const uint AsyncPlacement = 4;
-    private const uint ShowMinimized = 2;
     private const uint RestoreWithoutActivation = 4; // SW_SHOWNOACTIVATE
     private const uint ShowWithoutActivation = 8; // SW_SHOWNA
-    private const uint ShowMaximized = 3;
     private static readonly StringComparer AppComparer = StringComparer.OrdinalIgnoreCase;
     private static readonly HashSet<string> ShellProcesses = new(AppComparer)
     {
-        "ApplicationFrameHost.exe", "SearchHost.exe", "SearchApp.exe", "ShellExperienceHost.exe",
+        "SearchHost.exe", "SearchApp.exe", "ShellExperienceHost.exe",
         "StartMenuExperienceHost.exe", "TextInputHost.exe", "LockApp.exe",
     };
 
     private sealed record History(string PrimaryId, string SecondaryId, Dictionary<AppWindow, Rectangle> Positions);
     private static volatile History? _history;
-    private static nint _beforePopup;
-
-    // Called just before the popup takes focus. A tray click can activate the
-    // shell first, in which case use the frontmost visible app underneath it.
-    public static void CaptureForeground()
-    {
-        nint handle = GetForegroundWindow();
-        GetWindowThreadProcessId(handle, out var process);
-        if (process == Environment.ProcessId) return;
-        if (IsTray(handle))
-            handle = GetWindows(null, null, frontOnly: true).FirstOrDefault().Handle;
-        _beforePopup = handle;
-    }
-
-    private static bool IsTray(nint handle) => handle == 0 ||
-        WindowClass(handle) is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or
-            "NotifyIconOverflowWindow" or "TopLevelWindowForOverflowXamlIsland";
-
-    private static nint ForegroundApp()
-    {
-        nint handle = GetForegroundWindow();
-        GetWindowThreadProcessId(handle, out var process);
-        if (process == Environment.ProcessId || IsTray(handle))
-            handle = _beforePopup;
-        var owner = GetAncestor(handle, 3); // GA_ROOTOWNER, including an active dialog's parent
-        return owner == 0 ? handle : owner;
-    }
 
     private static string WindowClass(nint handle)
     {
@@ -75,27 +46,15 @@ internal static class AppWindowMover
         return name.ToString();
     }
 
-    private static bool IsProtected(AppWindow window, DisplayMonitor source, nint foreground)
+    private static bool IsProtected(AppWindow window, DisplayMonitor source)
     {
-        GetWindowThreadProcessId(foreground, out uint process);
-        if (!IsWindowEnabled(window.Handle) || MoveAllPlan.IsActive(window, foreground, process) ||
+        if (!IsWindowEnabled(window.Handle) ||
             MoveAllPlan.LooksLikeGame(window.Executable, WindowClass(window.Handle)))
             return true;
-        // Some games minimize when the tray gets focus. GetWindowRect would
-        // only see the minimized icon, so inspect the restore bounds instead.
-        Rectangle frame;
-        if (IsIconic(window.Handle))
-        {
-            var placement = new WindowPlacement { Length = (uint)Marshal.SizeOf<WindowPlacement>() };
-            if (!GetWindowPlacement(window.Handle, ref placement)) return true;
-            frame = placement.ScreenPosition(source);
-        }
-        else
-        {
-            if (!GetWindowRect(window.Handle, out var bounds)) return true;
-            frame = bounds.ToRectangle();
-        }
-        return MoveAllPlan.IsFullScreen(frame, source.Bounds, IsZoomed(window.Handle),
+        // A minimized desktop app can have fullscreen-sized restore bounds.
+        if (IsIconic(window.Handle)) return false;
+        if (!GetWindowRect(window.Handle, out var bounds)) return true;
+        return MoveAllPlan.IsFullScreen(bounds.ToRectangle(), source.Bounds, IsZoomed(window.Handle),
             (GetWindowLong(window.Handle, Style) & Caption) == Caption);
     }
 
@@ -117,14 +76,13 @@ internal static class AppWindowMover
             AppComparer.Equals(primary.Id, history.PrimaryId) && AppComparer.Equals(secondary.Id, history.SecondaryId)
                 ? history.Positions : [];
         var candidates = new List<MoveAllPlan.Candidate>();
-        var foreground = ForegroundApp();
-        foreach (var window in GetWindows(null, null))
+        foreach (var window in GetWindows(null, null, includePackagedApps: true))
         {
             var handle = MonitorFromWindow(window.Handle, NearestMonitor);
             bool onSecondary = handle == secondary.Handle;
             if (handle != primary.Handle && !(onSecondary && saved.ContainsKey(window))) continue;
             var source = onSecondary ? secondary : primary;
-            candidates.Add(new(window, onSecondary, IsProtected(window, source, foreground)));
+            candidates.Add(new(window, onSecondary, IsProtected(window, source)));
         }
         var plan = MoveAllPlan.Create(candidates, saved);
         return (new(plan.BringBack ? primary : secondary, plan.BringBack, plan.Windows.Count, plan.ProtectedCount)
@@ -160,7 +118,7 @@ internal static class AppWindowMover
             foreach (var window in plan.Windows)
             {
                 if (!IsSameWindow(window) || MonitorFromWindow(window.Handle, NearestMonitor) != source.Handle ||
-                    IsProtected(window, source, ForegroundApp())) continue;
+                    IsProtected(window, source)) continue;
                 Rectangle? restoreTo = plan.BringBack ? plan.ReturnPositions[window] : null;
                 if (MoveWindow(window.Handle, source, destination, out var original, restoreTo))
                     queued[window] = original;
@@ -270,7 +228,7 @@ internal static class AppWindowMover
     }
 
     private static List<AppWindow> GetWindows(DisplayMonitor? source, DisplayMonitor? destination,
-        string? executable = null, bool frontOnly = false)
+        string? executable = null, bool includePackagedApps = false)
     {
         var windows = new List<AppWindow>();
         var paths = new Dictionary<uint, string?>();
@@ -279,7 +237,7 @@ internal static class AppWindowMover
         {
             uint threadId = GetWindowThreadProcessId(handle, out uint processId);
             if (threadId == 0 || processId == Environment.ProcessId ||
-                !IsWindowVisible(handle) || (frontOnly && IsIconic(handle)) || GetWindow(handle, OwnerWindow) != 0 ||
+                !IsWindowVisible(handle) || GetWindow(handle, OwnerWindow) != 0 ||
                 (GetWindowLong(handle, ExStyle) & (ToolWindow | NoActivate)) != 0 ||
                 GetWindowTextLength(handle) == 0 ||
                 (DwmGetWindowAttribute(handle, Cloaked, out int cloaked, sizeof(int)) == 0 && cloaked != 0))
@@ -299,13 +257,17 @@ internal static class AppWindowMover
 
             string fileName = Path.GetFileName(path);
             if (ShellProcesses.Contains(fileName)) return true;
+            // Grouping by executable would combine unrelated packaged apps on a single-app key.
+            if (AppComparer.Equals(fileName, "ApplicationFrameHost.exe") &&
+                (!includePackagedApps || WindowClass(handle) != "ApplicationFrameWindow"))
+                return true;
             if (AppComparer.Equals(fileName, "explorer.exe"))
             {
                 GetClassName(handle, className, className.Capacity);
                 if (className.ToString() is not ("CabinetWClass" or "ExploreWClass")) return true;
             }
             windows.Add(new AppWindow(handle, processId, threadId, path));
-            return !frontOnly;
+            return true;
         }, 0);
         return windows;
     }
@@ -351,9 +313,9 @@ internal static class AppWindowMover
         Rectangle Target(Rectangle current) => restoreTo.HasValue
             ? MoveAllPlan.FitOnDisplay(restoreTo.Value, destination.WorkArea, destination.WorkArea)
             : MoveAllPlan.FitOnDisplay(current, source.WorkArea, destination.WorkArea);
-        if (placement.ShowCommand is ShowMaximized or ShowMinimized)
+        bool maximized = IsZoomed(handle);
+        if (maximized || IsIconic(handle))
         {
-            bool maximized = placement.ShowCommand == ShowMaximized;
             NativeRect maximizedBounds = default;
             if (maximized && !GetWindowRect(handle, out maximizedBounds))
                 return false;
@@ -361,14 +323,19 @@ internal static class AppWindowMover
             // WINDOWPLACEMENT uses workspace coordinates for app windows. A taskbar at
             // the top or left shifts the origin relative to screen coordinates.
             original = placement.ScreenPosition(source);
-            var rect = Target(original);
+            var targetBounds = Target(original);
+            var rect = targetBounds;
             rect.Offset(destination.Bounds.Left - destination.WorkArea.Left,
                 destination.Bounds.Top - destination.WorkArea.Top);
             placement.NormalPosition = new NativeRect(rect);
             placement.Flags = AsyncPlacement;
             placement.ShowCommand = maximized ? ShowWithoutActivation : RestoreWithoutActivation;
             if (!SetWindowPlacement(handle, ref placement)) return false;
-            if (!maximized) return true;
+            // Some applications restore the minimized icon's bounds instead of
+            // the normal placement. Apply the intended frame after showing it.
+            if (!maximized)
+                return SetWindowPos(handle, 0, targetBounds.X, targetBounds.Y,
+                    targetBounds.Width, targetBounds.Height, MoveFlags);
 
             // Updating the restore rectangle may leave an already-maximized window on
             // its current monitor. Move its live frame too, preserving the maximized state.
@@ -416,8 +383,6 @@ internal static class AppWindowMover
     }
 
     private delegate bool EnumWindowsCallback(nint handle, nint data);
-    [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
-    [DllImport("user32.dll")] private static extern nint GetAncestor(nint handle, int flags);
     [DllImport("user32.dll")] private static extern bool IsIconic(nint handle);
     [DllImport("user32.dll")] private static extern bool IsWindowEnabled(nint handle);
     [DllImport("user32.dll")] private static extern bool IsZoomed(nint handle);

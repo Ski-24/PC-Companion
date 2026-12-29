@@ -77,8 +77,8 @@ public partial class PopupWindow
             _batch.BringBack ? "To primary display" : $"To display {display.SourceName.Split("DISPLAY")[^1]}";
         MoveAppsDestination.ToolTip = display?.Label;
         MoveAppButton.ToolTip = _batch.BringBack
-            ? "Return moved windows to their original positions"
-            : "Move background windows and restore minimized ones";
+            ? "Return moved windows and open minimized ones"
+            : "Move all desktop apps and open minimized windows";
         MoveAppsFeedback.Text = _moveAppsFeedback ?? (display is null
             ? "Connect a second display in Extend mode."
             : (_batch.WindowCount == 0 ? "No windows to move" : $"{WindowCount(_batch.WindowCount)} ready") +
@@ -99,7 +99,7 @@ public partial class PopupWindow
         UpdateMoveAppsControls();
         try
         {
-            // The mover rechecks foreground, display identity and direction before touching any windows.
+            // Recheck window eligibility, display identity and direction before moving.
             var result = await AppWindowMover.MoveAllAsync(_batch);
             string verb = _batch.BringBack ? "Returned" : "Moved";
             _moveAppsFeedback = result switch
@@ -133,7 +133,6 @@ public partial class PopupWindow
         {
             if (!_movingApp && !_editMode)
             {
-                if (!IsVisible) AppWindowMover.CaptureForeground();
                 RefreshBatch();
                 if (action == (_batch.BringBack ? "all:return" : "all:send"))
                     moved = await MoveBatchAsync();

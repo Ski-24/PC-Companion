@@ -42,7 +42,7 @@
 			"Name": "Move All Apps",
 			"UUID": "com.abdulla.pccompanion.move-all-apps",
 			"Icon": "imgs/actions/move-apps/icon",
-			"Tooltip": "Move background apps to the second display. Press again to bring them back. Skips the active app and detected games.",
+			"Tooltip": "Move desktop apps, including the active app, to the second display. Press again to bring them back. Both actions open minimized windows and skip detected games.",
 			"Controllers": ["Keypad"],
 			"PropertyInspectorPath": "ui/exe-path.html",
 			"SupportedInMultiActions": false,

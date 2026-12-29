@@ -18,10 +18,11 @@ var original = new Rectangle(50, 70, 1300, 720);
 var primary = new Rectangle(0, 0, 1920, 1080);
 var secondary = new Rectangle(-1200, -90, 1200, 800);
 
-Check("protects active window", IsActive(browser, browser.Handle, browser.ProcessId));
-Check("protects another window owned by the foreground process", IsActive(browser, 7, browser.ProcessId));
-Check("taskbar focus leaves Explorer folders movable", !IsActive(explorer, 7, explorer.ProcessId));
-Check("active Explorer folder is protected", IsActive(explorer, explorer.Handle, explorer.ProcessId));
+var secondBrowser = browser with { Handle = 5 };
+var desktop = Create([new(browser, false, false), new(secondBrowser, false, false),
+    new(explorer, false, false)], new Dictionary<AppWindow, Rectangle>());
+Check("moves every eligible window including browsers sharing a process and Explorer",
+    desktop.Windows.SequenceEqual([browser, secondBrowser, explorer]));
 Check("Steam library path is case insensitive", LooksLikeGame(@"D:\steam\SteamApps\Common\Game\example.exe", "unknown"));
 Check("protects a windowed Xbox game", LooksLikeGame(@"C:\XboxGames\Title\Content\play.exe", "unknown"));
 Check("recognizes Unity and Unreal outside known libraries",
@@ -29,6 +30,8 @@ Check("recognizes Unity and Unreal outside known libraries",
 Check("regular browser remains eligible", !LooksLikeGame(browser.Executable, "Chrome_WidgetWin_1"));
 Check("protects borderless fullscreen on negative-coordinate monitor", IsFullScreen(secondary, secondary, false, false));
 Check("maximized desktop app is still eligible", !IsFullScreen(new(-8, -8, 1936, 1096), primary, true, false));
+Check("maximized frameless desktop app on an auto-hiding taskbar is eligible",
+    !IsFullScreen(primary, primary, true, false));
 Check("captioned window fit to a smaller monitor can return", !IsFullScreen(secondary, secondary, false, true));
 Check("bounds shrink and clamp to a smaller monitor", FitOnDisplay(original, primary, secondary) == new Rectangle(-1200, -20, 1200, 720));
 Check("moved window fits after a work area change",
@@ -51,7 +54,7 @@ Check("reused window handle cannot inherit a return position", !stale.BringBack 
 var manual = Create([new(notes, false, false)], batch.ReturnPositions);
 Check("manual return clears pending status", !manual.BringBack && manual.ReturnPositions.Count == 0);
 var blocked = Create([new(notes, true, true)], batch.ReturnPositions);
-Check("protected return never moves an active app", blocked.Windows.Count == 0 && blocked.ProtectedCount == 1);
+Check("protected return never moves a protected window", blocked.Windows.Count == 0 && blocked.ProtectedCount == 1);
 var next = Create([new(notes, true, true), new(player, false, false)], blocked.ReturnPositions);
 Check("protected return cannot trap the button", !next.BringBack && next.Windows.SequenceEqual([player]));
 next.RecordSuccess(player, new(23, 40, 1000, 500));

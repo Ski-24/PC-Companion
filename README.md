@@ -67,15 +67,13 @@ Every card has an in-app **( ? ) Help** button; the descriptions below mirror it
     Raising a display's brightness or enabling HDR clears its dim. Some exclusive fullscreen
     or hardware-overlay video surfaces can bypass the per-display effect.
 
-- **Move All Apps** moves eligible windows from your primary monitor to the first
-  extended secondary display. Minimized windows open on arrival. The same button becomes
-  **Bring Back** and returns those windows to their original positions where possible.
-  Other windows already on the second display stay there. The list resets when you exit
-  PC Companion. The active app, modal dialogs, borderless fullscreen windows and
-  detected games stay put. Detection uses window properties, engine names and common
-  game installation folders. Some windowed games can be missed. Focus your game before
-  opening the tray to help protect it. When all pending returns are protected, focus
-  a different app and reopen the tray.
+- **Move All Apps** moves desktop windows, including the active app, from your primary
+  monitor to the first extended secondary display. The same button becomes **Bring Back**
+  and returns the moved windows to their original positions where possible. Both actions
+  open minimized windows. Other windows already on the second display stay there.
+  The list resets when you exit PC Companion. Modal dialogs, borderless fullscreen
+  windows and detected games stay put. Detection uses window properties, engine names
+  and common game installation folders. Some windowed games can be missed.
 
 - **Prayer Times** — next prayer name + live countdown. It counts down to the **adhan**
   (call to prayer) first; once the adhan passes it counts down to that prayer's **iqama**.
