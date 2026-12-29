@@ -43,11 +43,6 @@ internal sealed record MoveAllPlan(bool BringBack, List<AppWindow> Windows, int 
         else ReturnPositions[window] = original;
     }
 
-    // Explorer shares a process with the desktop and taskbar.
-    internal static bool IsActive(AppWindow window, nint foreground, uint foregroundProcess) =>
-        window.Handle == foreground ||
-        (window.ProcessId == foregroundProcess && !window.Executable.EndsWith(@"\explorer.exe", StringComparison.OrdinalIgnoreCase));
-
     // Best effort. Windowed games may run outside the common library folders.
     private static readonly string[] GameFolders =
     [
@@ -65,7 +60,7 @@ internal sealed record MoveAllPlan(bool BringBack, List<AppWindow> Windows, int 
     // A captioned window may fill a smaller display after we fit its bounds.
     // Keep it eligible for the return trip, along with ordinary maximized apps.
     internal static bool IsFullScreen(Rectangle frame, Rectangle screen, bool maximized, bool hasCaption) =>
-        !hasCaption && (frame == screen || (!maximized && frame.Contains(screen)));
+        !maximized && !hasCaption && frame.Contains(screen);
 
     internal static Rectangle FitOnDisplay(Rectangle window, Rectangle source, Rectangle destination)
     {
