@@ -55,15 +55,16 @@ Every card has an in-app **( ? ) Help** button; the descriptions below mirror it
     one monitor at a time. Brightness, HDR, SDR Balance, and the corresponding Stream Deck
     controls follow that selection. SDR Balance is saved separately for each monitor.
   - **Auto HDR** applies across Windows.
-  - **Display Brightness** drives your monitor over **DDC/CI**. If it doesn't work: enable
+  - **Display Brightness** drives your monitor over **DDC/CI** in SDR and HDR. Some
+    monitors require Adjustable HDR in their on-screen menu. If it doesn't work: enable
     DDC/CI in the monitor's own menu, turn **Eco Mode** off, and try disabling
     G-Sync/FreeSync/VRR or ELMB/ULMB motion-blur reduction. Some docks/adapters block
     DDC/CI entirely.
   - **SDR Balance** adjusts SDR-content brightness while HDR is on. It's app-controlled and
     may not *exactly* mirror the Windows Settings slider.
-  - **Dim** appears when the selected display is in SDR and its brightness reaches **0%**.
+  - **Dim** works at any brightness in HDR. In SDR it appears at **0%** brightness.
     Each display in Extend mode keeps its own dim level while you switch between displays.
-    Raising a display's brightness or enabling HDR clears its dim. Some exclusive fullscreen
+    Raising brightness in SDR or switching HDR off clears the dim. Some exclusive fullscreen
     or hardware-overlay video surfaces can bypass the per-display effect.
 
 - **Move All Apps** moves desktop windows, including the active app, from your primary
@@ -178,8 +179,8 @@ work (HDR, audio, Gopher360…). Keys show live status read from the app.
 
 - **Keypad actions:** Show Popup, Move All Apps, Move Apps, Bring Apps Back, Toggle Gopher360 (Controller to Mouse card), Switch Audio, Prayer, Toggle HDR,
   Toggle Auto HDR
-- **Stream Deck + dials:** Display Brightness, SDR Balance, Dim (software dim below the
-  hardware floor; rotate to set 0–100%, push to open the popup)
+- **Stream Deck + dials:** Display Brightness, SDR Balance, Dim (rotate to set 0–100%,
+  push to open the popup)
 
 Add **Move All Apps** for one-press moves and returns. Leave the key title blank so it
 can show the next action. The key shares the same return list with the tray button.

@@ -65,7 +65,7 @@ export class DialBrightness extends BrightnessDialAction {
 	}
 
 	protected canRotate(status?: PcStatus): boolean {
-		return status?.hdr !== true && typeof status?.displayBrightness === "number";
+		return typeof status?.displayBrightness === "number";
 	}
 }
 
@@ -108,9 +108,8 @@ export class DialDim extends BrightnessDialAction {
 		return typeof status?.dim === "number" ? status.dim : 0;
 	}
 
-	// Software dim is an SDR-mode tool (HDR uses the SDR Balance dial instead).
 	protected canRotate(status?: PcStatus): boolean {
-		return status?.dimAvailable !== false && status?.hdr !== true && status?.displayBrightness === 0;
+		return status?.dimAvailable === true && (status.hdr === true || status.displayBrightness === 0);
 	}
 
 	protected override glyphMarkup(): string {

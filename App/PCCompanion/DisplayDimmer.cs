@@ -29,7 +29,7 @@ internal sealed class DisplayDimmer
         foreach (string id in _windows.Keys.ToArray())
         {
             var display = displays.FirstOrDefault(m => m.Id == id);
-            if (display is not { CanAddress: true } || HdrDetector.IsEnabled(display) ||
+            if (display is not { CanAddress: true } ||
                 !_windows[id].Apply(display.Bounds, _windows[id].Level))
                 Clear(id);
         }

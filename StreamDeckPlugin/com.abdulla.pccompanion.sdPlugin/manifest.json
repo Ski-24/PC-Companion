@@ -194,7 +194,7 @@
 			"Name": "Dim Dial",
 			"UUID": "com.abdulla.pccompanion.dial-dim",
 			"Icon": "imgs/actions/dial-dim/icon",
-			"Tooltip": "Dim the screen below the hardware brightness floor with a Stream Deck + dial",
+			"Tooltip": "Dim the selected display in HDR or at 0% brightness in SDR",
 			"Controllers": ["Encoder"],
 			"PropertyInspectorPath": "ui/exe-path.html",
 			"States": [

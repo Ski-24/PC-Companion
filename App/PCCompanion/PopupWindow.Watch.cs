@@ -59,7 +59,7 @@ public partial class PopupWindow : IPanelSource
         if (monitor is not { CanAddress: true }) return new(items.ToArray(), monitor?.Label);
         var hdr = HdrDetector.GetAdvancedColorState(monitor);
         var auto = hdr.Enabled ? AutoHdrService.GetState() : AutoHdrService.State.Unknown;
-        int brightness = hdr.Enabled ? -1 : BrightnessService.Get(monitor);
+        int brightness = BrightnessService.Get(monitor);
         return await Dispatcher.InvokeAsync(() =>
         {
             if (revision != _watchDisplayRevision || _display?.Id != id || DisplayBusy)
@@ -71,10 +71,11 @@ public partial class PopupWindow : IPanelSource
             if (hdr.Enabled && settings.SdrSliderEnabled && HdrSliderService.IsSupported)
                 items.Add(new("sdr", "SDR balance", null, (int)Math.Round(ClampSdr(settings.GetSdrBrightness(id)) * 10),
                     (int)(MinSdrBrightness * 10), 60, id, binding));
-            if (!hdr.Enabled && settings.BrightnessSliderEnabled && brightness >= 0)
+            if (settings.BrightnessSliderEnabled)
             {
-                items.Add(new("brightness", "Brightness", null, brightness, 0, 100, id, binding));
-                if (_canDim && _dimRevealed && brightness == 0 && _lastKnownBrightness == 0)
+                if (brightness >= 0)
+                    items.Add(new("brightness", "Brightness", null, brightness, 0, 100, id, binding));
+                if (CanDim(hdr.Enabled, brightness))
                     items.Add(new("dim", "Dim", null, SelectedDimLevel, 0, 100, id, binding));
             }
             return new Panel(items.ToArray(), monitor.Label);
@@ -137,14 +138,18 @@ public partial class PopupWindow : IPanelSource
                 case "autoHdr" when settings.AutoHdrEnabled: await DoToggleAutoHdr(item.On); break;
                 case "brightness" when settings.BrightnessSliderEnabled: await ApplyBrightnessValue(value!.Value); break;
                 case "sdr" when settings.SdrSliderEnabled: await ApplySdrValue(value!.Value / 10.0); break;
-                case "dim" when _dimRevealed && SelectedDimLevel == item.Value: ApplyDimValue(value!.Value); break;
+                case "dim" when settings.BrightnessSliderEnabled && SelectedDimLevel == item.Value &&
+                    CanDim(HdrDetector.IsEnabled(display), _lastKnownBrightness ?? -1):
+                    ApplyDimValue(value!.Value);
+                    break;
                 default: return false;
             }
             // The popup's existing queues perform hardware operations off-thread.
             // Wait for their completion before offering the next write.
             while ((_brightnessSetInProgress || _sdrSetInProgress) && current())
                 await Task.Delay(20);
-            return _display?.Id == item.Target && current();
+            return _display?.Id == item.Target && current() &&
+                (item.Id != "brightness" || _failedBrightnessId != item.Target);
         }).Task.Unwrap();
     }
 

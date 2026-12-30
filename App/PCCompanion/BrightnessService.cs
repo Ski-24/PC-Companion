@@ -33,7 +33,7 @@ static class BrightnessService
         lock (Sync)
         {
             var monitor = HdrDetector.Find(displayId);
-            if (monitor is null || !monitor.CanAddress || HdrDetector.IsEnabled(monitor)) return false;
+            if (monitor is null || !monitor.CanAddress) return false;
             try
             {
                 return WithPhysicalMonitor(monitor, handle => WriteDdc(handle, percent), false)
@@ -83,9 +83,16 @@ static class BrightnessService
         return WriteVcp(handle, BrightnessCode, percent) || WriteVcp(handle, BacklightCode, percent);
     }
 
-    private static bool WriteVcp(nint handle, byte code, int percent) =>
-        GetVCPFeatureAndVCPFeatureReply(handle, code, out _, out _, out uint max) && max > 0 &&
-        SetVCPFeature(handle, code, (uint)Math.Round(max * (percent / 100.0)));
+    private static bool WriteVcp(nint handle, byte code, int percent)
+    {
+        if (!GetVCPFeatureAndVCPFeatureReply(handle, code, out _, out _, out uint max) || max == 0)
+            return false;
+        uint value = (uint)Math.Round(max * (percent / 100.0));
+        if (!SetVCPFeature(handle, code, value)) return false;
+        // A monitor can acknowledge the command but ignore it in HDR.
+        Thread.Sleep(60);
+        return GetVCPFeatureAndVCPFeatureReply(handle, code, out _, out uint applied, out _) && applied == value;
+    }
 
     private static int ReadWmi(string displayId)
     {

@@ -38,13 +38,11 @@ public partial class PopupWindow : Window
     private bool _sdrCapturing;
     private bool _dimCapturing;
     private bool _audioSwitchInProgress;
-    // Dim unlocks when the selected SDR display reaches its hardware floor.
-    private bool _dimRevealed;
+    // Dim is independent in HDR and extends the hardware range in SDR.
     private readonly DisplayDimmer _dimmer = new();
     private int SelectedDimLevel => _dimmer.GetLevel(_display?.Id);
 
     internal void ShutdownDimmer() => _dimmer.Shutdown();
-    private bool _hdrOnLast;
     private bool _hdrToggleInProgress;
     private DisplayMonitor? _display;
     private List<DisplayMonitor> _monitors = new();
@@ -58,6 +56,7 @@ public partial class PopupWindow : Window
     private bool _brightnessSetInProgress;
     private readonly Dictionary<string, int> _pendingBrightness = new();
     private readonly Dictionary<string, int> _requestedBrightness = new();
+    private string? _failedBrightnessId;
     private bool _sdrSetInProgress;
     private readonly Dictionary<string, double> _pendingSdr = new();
     private DateTimeOffset _suppressCommandPopupUntil;
@@ -631,7 +630,7 @@ public partial class PopupWindow : Window
         {
             _watchDisplayRevision++;
             _lastKnownBrightness = null;
-            _dimRevealed = false;
+            _failedBrightnessId = null;
             _brightnessCapturing = _sdrCapturing = _dimCapturing = false;
             if (BrightnessSlider.IsMouseCaptured) BrightnessSlider.ReleaseMouseCapture();
             if (SdrSlider.IsMouseCaptured) SdrSlider.ReleaseMouseCapture();
@@ -931,9 +930,7 @@ public partial class PopupWindow : Window
             _requestedBrightness.TryGetValue(display.Id, out int requested))
             brt = requested;
 
-        _hdrOnLast = hdrOn;
-        _dimRevealed = _canDim && !hdrOn && _lastKnownBrightness == 0 && brt == 0;
-        if (display is not null && (hdrOn || brt > 0))
+        if (display is not null && !hdrOn && brt != 0 && SelectedDimLevel > 0)
             _dimmer.Clear(display.Id);
 
         // Suppress slider events for ALL layout/visibility/value changes below ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â
@@ -941,7 +938,7 @@ public partial class PopupWindow : Window
         // during template application, which would call HdrSliderService.Set unexpectedly.
         _suppressSliders = true;
 
-        var brtVis = (!hdrOn && cfg.BrightnessSliderEnabled) ? Visibility.Visible : Visibility.Collapsed;
+        var brtVis = cfg.BrightnessSliderEnabled ? Visibility.Visible : Visibility.Collapsed;
         var sdrVis = (hdrOn  && cfg.SdrSliderEnabled)        ? Visibility.Visible : Visibility.Collapsed;
         BrightnessDimLabel.Visibility = brtVis;
         BrightnessLabel.Visibility    = brtVis;
@@ -950,8 +947,7 @@ public partial class PopupWindow : Window
         SdrValueLabel.Visibility      = sdrVis;
         SdrSlider.Visibility          = sdrVis;
 
-        // Dim follows the selected display's confirmed brightness floor.
-        bool dimShow = brtVis == Visibility.Visible && _dimRevealed;
+        bool dimShow = brtVis == Visibility.Visible && CanDim(hdrOn, brt);
         var dimVis = dimShow ? Visibility.Visible : Visibility.Collapsed;
         DimDimLabel.Visibility   = dimVis;
         DimValueLabel.Visibility = dimVis;
@@ -965,17 +961,14 @@ public partial class PopupWindow : Window
         AutoHdrStatus.Visibility    = autoHdrVis;
         AutoHdrBtnBorder.Visibility = autoHdrVis;
 
-        // Card height matrix:
-        // HDR off  + brt slider        ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ 100   HDR off  + no slider          ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ 70
-        // HDR on   + sdr + auto HDR    ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ 140   HDR on   + no sdr + auto HDR  ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ 100
-        // HDR on   + sdr + no auto HDR ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ 100   HDR on   + no sdr + no auto   ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ 70
-        SetDisplayCardHeight(hdrOn
-            ? (autoHdrVis == Visibility.Visible
-                ? (sdrVis == Visibility.Visible ? 140 : 100)
-                : (sdrVis == Visibility.Visible ? 100 : 70))
-            : (brtVis == Visibility.Visible ? (dimShow ? 140 : 100) : 70));
+        LayoutDisplayRows();
         LayoutCards();
 
+        bool brightnessFailed = display is not null && _failedBrightnessId == display.Id;
+        BrightnessDimLabel.Text = brightnessFailed ? "Brightness · Monitor did not apply change" : "Brightness";
+        BrightnessSlider.ToolTip = brightnessFailed && hdrOn
+            ? "Check Adjustable HDR in the monitor menu. Dim works independently."
+            : null;
         if (_brightnessCapturing)
         {
             BrightnessSlider.IsEnabled = true;
@@ -1005,13 +998,6 @@ public partial class PopupWindow : Window
         // Auto HDR row position and state (only runs when hdrOn ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â row is hidden otherwise).
         if (hdrOn)
         {
-            // Reposition: below SDR slider when visible, directly below HDR row otherwise.
-            // Slider bottom = Canvas.Top(73) + Height(22) = 95; 8px gap ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ ahY = 103.
-            double ahY = sdrVis == Visibility.Visible ? 103 : 54;
-            Canvas.SetTop(AutoHdrLabel,     ahY);
-            Canvas.SetTop(AutoHdrStatus,    ahY + 16);
-            Canvas.SetTop(AutoHdrBtnBorder, ahY - 2);
-
             switch (autoHdr)
             {
                 case AutoHdrService.State.On:
@@ -1067,7 +1053,7 @@ public partial class PopupWindow : Window
                 displayBrightness = brightness >= 0 ? brightness : (int?)null,
                 sdrBrightness = ClampSdr(cfg.GetSdrBrightness(_display?.Id)),
                 displayId = _display?.Id,
-                dimAvailable = _canDim,
+                dimAvailable = CanDim(hdrOn, brightness),
                 dim = SelectedDimLevel,
                 prayerStatus = _latestPrayerStatus,
                 prayerCountdown = _latestPrayerCountdown,
@@ -1138,8 +1124,9 @@ public partial class PopupWindow : Window
         if (display is null || !display.CanAddress) return false;
         var state = HdrDetector.GetAdvancedColorState(display);
         if (state.Enabled == desired) return true;
-        if (desired) _dimmer.Clear(displayId);
         if (!await Task.Run(() => HdrDetector.SetEnabled(displayId, desired))) return false;
+        _failedBrightnessId = null;
+        if (!desired) _dimmer.Clear(displayId);
 
         // The driver may recreate the display handle during the HDR transition.
         for (int attempt = 0; attempt < 10; attempt++)
@@ -1216,44 +1203,67 @@ public partial class PopupWindow : Window
 
     private Task ApplyBrightnessValue(double value)
     {
-        if (_hdrToggleInProgress || _display is not { CanAddress: true } display ||
-            HdrDetector.IsEnabled(display)) return Task.CompletedTask;
+        if (_hdrToggleInProgress || _display is not { CanAddress: true } display)
+            return Task.CompletedTask;
         if (_lastKnownBrightness is null && IsVisible && !BrightnessSlider.IsEnabled)
             return Task.CompletedTask;
 
         int pct = (int)Math.Round(Math.Clamp(value, 0, 100));
+        _failedBrightnessId = null;
+        BrightnessDimLabel.Text = "Brightness";
+        BrightnessSlider.ToolTip = null;
         _lastKnownBrightness = null;
         _suppressSliders = true;
         BrightnessSlider.Value = pct;
         BrightnessLabel.Text = $"{pct}%";
         _suppressSliders = false;
 
-        if (pct > 0) _dimmer.Clear(display.Id);
-        _dimRevealed = false;
-        UpdateDimRow();
+        if (!HdrDetector.IsEnabled(display))
+        {
+            if (pct > 0) _dimmer.Clear(display.Id);
+            DimDimLabel.Visibility = DimValueLabel.Visibility = DimSlider.Visibility = Visibility.Collapsed;
+            LayoutDisplayRows();
+            LayoutCards();
+        }
         WriteSliderStatusJson(displayBrightness: pct, dim: SelectedDimLevel);
         QueueBrightnessSet(display.Id, pct);
         return Task.CompletedTask;
     }
 
-    // Reflows just the Dim row + Display card height between full RefreshState passes.
-    private void UpdateDimRow()
+    private bool CanDim(bool hdrOn, int brightness) =>
+        _canDim && (hdrOn || (brightness == 0 && _lastKnownBrightness == 0 && !_brightnessSetInProgress));
+
+    private void LayoutDisplayRows()
     {
-        var cfg = AppSettings.Current;
-        bool dimShow = _canDim && !_hdrOnLast && cfg.BrightnessSliderEnabled && _dimRevealed;
-        var vis = dimShow ? Visibility.Visible : Visibility.Collapsed;
+        int top = 58;
+        void PlaceRow(TextBlock label, TextBlock value, Slider slider)
+        {
+            if (slider.Visibility != Visibility.Visible) return;
+            Canvas.SetTop(label, top);
+            Canvas.SetTop(value, top);
+            Canvas.SetTop(slider, top + 15);
+            top += 42;
+        }
 
+        PlaceRow(BrightnessDimLabel, BrightnessLabel, BrightnessSlider);
+        PlaceRow(DimDimLabel, DimValueLabel, DimSlider);
+        PlaceRow(SdrDimLabel, SdrValueLabel, SdrSlider);
+        if (AutoHdrLabel.Visibility == Visibility.Visible)
+        {
+            Canvas.SetTop(AutoHdrLabel, top);
+            Canvas.SetTop(AutoHdrStatus, top + 18);
+            Canvas.SetTop(AutoHdrBtnBorder, top - 2);
+            top += 40;
+        }
+        SetDisplayCardHeight(Math.Max(70, top));
+    }
+
+    private void UpdateDimValue()
+    {
         _suppressSliders = true;
-        DimDimLabel.Visibility   = vis;
-        DimValueLabel.Visibility = vis;
-        DimSlider.Visibility     = vis;
-        DimSlider.Value          = SelectedDimLevel;
-        DimValueLabel.Text       = $"{SelectedDimLevel}%";
+        DimSlider.Value = SelectedDimLevel;
+        DimValueLabel.Text = $"{SelectedDimLevel}%";
         _suppressSliders = false;
-
-        if (!_hdrOnLast)
-            SetDisplayCardHeight(cfg.BrightnessSliderEnabled ? (dimShow ? 140 : 100) : 70);
-        LayoutCards();
     }
 
     // ── Global click-away hook (WH_MOUSE_LL) ───────────────────────────────────────────
@@ -1366,17 +1376,14 @@ public partial class PopupWindow : Window
     {
         if (_display is not { } display) return;
         int pct = (int)Math.Round(Math.Clamp(value, 0, 100));
-        if (pct > 0 && (!_canDim || !_dimRevealed ||
-            _brightnessSetInProgress || _hdrToggleInProgress ||
-            _lastKnownBrightness != 0 || HdrDetector.IsEnabled(_display)))
+        if (pct > 0 && (_hdrToggleInProgress || !CanDim(HdrDetector.IsEnabled(display), _lastKnownBrightness ?? -1)))
         {
-            Logger.Log("Dim ignored because the selected display must be in SDR at 0% brightness");
-            UpdateDimRow();
+            UpdateDimValue();
             return;
         }
         _watchDisplayRevision++;
         bool applied = _dimmer.SetLevel(display, pct);
-        if (updateSlider || !applied) UpdateDimRow();
+        if (updateSlider || !applied) UpdateDimValue();
         else DimValueLabel.Text = $"{pct}%";
         WriteSliderStatusJson(dim: SelectedDimLevel);
     }
@@ -1399,7 +1406,11 @@ public partial class PopupWindow : Window
                 var (id, pct) = _pendingBrightness.First();
                 _pendingBrightness.Remove(id);
                 if (!await Task.Run(() => BrightnessService.Set(id, pct)))
+                {
                     Logger.Log($"Could not set brightness on {id}");
+                    if (_display?.Id == id && !_pendingBrightness.ContainsKey(id))
+                        _failedBrightnessId = id;
+                }
             }
         }
         finally
@@ -2459,9 +2470,8 @@ public partial class PopupWindow : Window
 
     private const string HelpHdr =
         "Choose a display to control its brightness, HDR, and SDR Balance. " +
-        "Auto HDR applies across Windows. Dim appears when the selected display is in SDR " +
-        "at 0% brightness and affects that display. " +
-        "Display Brightness uses monitor control/DDC-CI where supported. " +
+        "Auto HDR applies across Windows. Dim works at any HDR brightness and at 0% in SDR. " +
+        "Display Brightness uses DDC/CI. Some monitors require Adjustable HDR in their own menu. " +
         "If brightness control does not work, enable DDC/CI in the monitor menu, turn Eco Mode off, " +
         "and try disabling G-Sync/FreeSync/VRR or ELMB/ULMB/motion-blur reduction. " +
         "Some docks/adapters may block DDC/CI. " +

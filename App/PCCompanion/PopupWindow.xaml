@@ -330,7 +330,7 @@
                                        TextTrimming="CharacterEllipsis"/>
                         </Border>
 
-                        <!-- Brightness row — visible when HDR off -->
+                        <!-- Slider rows are positioned by the display card layout. -->
                         <TextBlock x:Name="BrightnessDimLabel"
                                    Canvas.Left="14" Canvas.Top="58"
                                    Text="Brightness"
@@ -351,8 +351,7 @@
                                 Style="{StaticResource ThinSlider}"
                                 ValueChanged="OnBrightnessChanged"/>
 
-                        <!-- Software Dim row — revealed when brightness bottoms out at 0 (HDR off);
-                             drives the compositor effect below the hardware backlight floor -->
+                        <!-- Software dimming is independent of brightness in HDR. -->
                         <TextBlock x:Name="DimDimLabel"
                                    Canvas.Left="14" Canvas.Top="100"
                                    Text="Dim"
@@ -377,7 +376,7 @@
                                 ValueChanged="OnDimChanged"
                                 Visibility="Collapsed"/>
 
-                        <!-- SDR Balance row — same position as Brightness, visible when HDR on -->
+                        <!-- SDR Balance row — visible when HDR is on -->
                         <TextBlock x:Name="SdrDimLabel"
                                    Canvas.Left="14" Canvas.Top="58"
                                    Text="SDR Balance"

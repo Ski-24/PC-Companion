@@ -1,7 +1,7 @@
 name: Build and test Windows installer
 on:
   push:
-    branches: [release/v1.0.46]
+    branches: [release/v1.0.47]
 permissions:
   contents: read
 jobs:
@@ -52,9 +52,9 @@ jobs:
           if ($LASTEXITCODE) { throw 'Inno Setup failed' }
       - name: Check a fresh install and tray launch on this Windows runner
         run: |
-          $setup = Get-Item 'Installer\Output\PCCompanion-Setup-1.0.46.exe'
+          $setup = Get-Item 'Installer\Output\PCCompanion-Setup-1.0.47.exe'
           $version = [Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path 'publish\PCCompanion.exe')).FileVersion
-          if ($version -ne '1.0.46.0') { throw "Unexpected app version $version" }
+          if ($version -ne '1.0.47.0') { throw "Unexpected app version $version" }
           Write-Host "Installer SHA256 $((Get-FileHash $setup.FullName).Hash)"
           $process = Start-Process $setup.FullName -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="!desktopicon,!startup,!streamdeck"' -PassThru
           if (!$process.WaitForExit(120000) -or $process.ExitCode) { throw 'Test install failed' }
@@ -70,7 +70,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Windows-Setup
-          path: Installer/Output/PCCompanion-Setup-1.0.46.exe
+          path: Installer/Output/PCCompanion-Setup-1.0.47.exe
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
@@ -108,9 +108,9 @@ jobs:
           $oldTray | Stop-Process
           $oldTray.WaitForExit()
           Set-Content "$config\settings.json" '{"SettingsVersion":2,"Theme":"Purple","Device1Label":"Test Output"}'
-          $new = Resolve-Path '.\PCCompanion-Setup-1.0.46.exe'
+          $new = Resolve-Path '.\PCCompanion-Setup-1.0.47.exe'
           Write-Host "Upgrade SHA256 $((Get-FileHash $new).Hash)"
-          $newTray = Install-CompanionBuild $new.Path '1.0.46.0'
+          $newTray = Install-CompanionBuild $new.Path '1.0.47.0'
           $actions = (Get-Content "$plugin\manifest.json" -Raw | ConvertFrom-Json).Actions.UUID
           if ($actions -match 'toggle-(couch|morning)-mode' -or !($actions -match 'switch-audio')) { throw 'Plugin actions were not updated' }
           $settings = Get-Content "$config\settings.json" -Raw | ConvertFrom-Json
