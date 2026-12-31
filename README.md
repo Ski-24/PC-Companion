@@ -178,12 +178,17 @@ work (HDR, audio, Gopher360…). Keys show live status read from the app.
 </p>
 
 - **Keypad actions:** Show Popup, Move All Apps, Move Apps, Bring Apps Back, Toggle Gopher360 (Controller to Mouse card), Switch Audio, Prayer, Toggle HDR,
-  Toggle Auto HDR
+  Toggle Auto HDR, Rotate Second Monitor
 - **Stream Deck + dials:** Display Brightness, SDR Balance, Dim (rotate to set 0–100%,
   push to open the popup)
 
 Add **Move All Apps** for one-press moves and returns. Leave the key title blank so it
 can show the next action. The key shares the same return list with the tray button.
+
+**Rotate Second Monitor** switches between Landscape and Portrait (flipped) with one press.
+It targets the first extended non-primary monitor in Windows display order, independent of
+the display picker. The key shows the current orientation. With a single display or mirrored
+screens, the shortcut skips rotation.
 
 Existing **Move Apps** and **Bring Apps Back** keys still select a single app. Press
 once to browse and twice within half a second to move that app's windows. These are

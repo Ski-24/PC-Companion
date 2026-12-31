@@ -9,6 +9,14 @@ export class ShowPopup extends CommandAction {
 	protected readonly icon = "popup" as const;
 }
 
+@action({ UUID: "com.abdulla.pccompanion.toggle-secondary-orientation" })
+export class ToggleSecondaryOrientation extends CommandAction {
+	protected readonly flag = "--toggle-secondary-orientation";
+	protected readonly label = "ROTATE";
+	protected readonly icon = "rotate" as const;
+	protected readonly statusKey = "secondaryOrientation" as const;
+}
+
 @action({ UUID: "com.abdulla.pccompanion.toggle-gopher" })
 export class ToggleGopher extends CommandAction {
 	protected readonly flag = "--toggle-gopher";

@@ -216,11 +216,7 @@ internal static class AppWindowMover
     private static (DisplayMonitor? Source, DisplayMonitor? Destination) GetRoute(
         List<DisplayMonitor> monitors, bool bringBack)
     {
-        var secondary = monitors.Where(monitor => !monitor.IsPrimary && !monitor.IsMirrored &&
-                monitor.WorkArea.Width > 0 && monitor.WorkArea.Height > 0)
-            .OrderBy(monitor => int.TryParse(monitor.SourceName.Split("DISPLAY")[^1], out int number)
-                ? number : int.MaxValue)
-            .FirstOrDefault();
+        var secondary = HdrDetector.Secondary(monitors);
         if (!bringBack || secondary is null) return (null, secondary);
         var primary = monitors.Find(monitor => monitor.IsPrimary &&
             monitor.WorkArea.Width > 0 && monitor.WorkArea.Height > 0);

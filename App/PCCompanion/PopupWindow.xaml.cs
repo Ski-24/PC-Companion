@@ -44,6 +44,7 @@ public partial class PopupWindow : Window
 
     internal void ShutdownDimmer() => _dimmer.Shutdown();
     private bool _hdrToggleInProgress;
+    private bool _rotatingSecondary;
     private DisplayMonitor? _display;
     private List<DisplayMonitor> _monitors = new();
     private const int DisplayPickerHeight = 36;
@@ -455,6 +456,7 @@ public partial class PopupWindow : Window
             case "--switch-audio":      await DoSwitchAudio();    break;
             case "--toggle-hdr":        await DoToggleHdr();      break;
             case "--toggle-auto-hdr":   await DoToggleAutoHdr();  break;
+            case "--toggle-secondary-orientation": await ToggleSecondaryOrientation(); break;
             default: Logger.Log($"HandleCommand: unknown command '{command}'"); break;
         }
     }
@@ -784,9 +786,26 @@ public partial class PopupWindow : Window
         finally { _audioSwitchInProgress = false; _actionInProgress = false; }
     }
 
+    private async Task ToggleSecondaryOrientation()
+    {
+        if (DisplayBusy) return;
+        _rotatingSecondary = true;
+        _watchDisplayRevision++;
+        try
+        {
+            await Task.Run(DisplayRotation.ToggleSecondary);
+        }
+        catch (Exception ex) { Logger.Log($"Rotate second monitor: {ex.Message}"); }
+        finally
+        {
+            _rotatingSecondary = false;
+            RefreshState();
+        }
+    }
+
     private async Task DoToggleHdr()
     {
-        if (_hdrToggleInProgress || _brightnessSetInProgress ||
+        if (_rotatingSecondary || _hdrToggleInProgress || _brightnessSetInProgress ||
             _sdrSetInProgress || _display is not { } display) return;
         _hdrToggleInProgress = true;
         _actionInProgress = true;
@@ -1053,6 +1072,7 @@ public partial class PopupWindow : Window
                 displayBrightness = brightness >= 0 ? brightness : (int?)null,
                 sdrBrightness = ClampSdr(cfg.GetSdrBrightness(_display?.Id)),
                 displayId = _display?.Id,
+                secondaryOrientation = DisplayRotation.GetOrientation(HdrDetector.Secondary(_monitors)),
                 dimAvailable = CanDim(hdrOn, brightness),
                 dim = SelectedDimLevel,
                 prayerStatus = _latestPrayerStatus,
@@ -1203,7 +1223,7 @@ public partial class PopupWindow : Window
 
     private Task ApplyBrightnessValue(double value)
     {
-        if (_hdrToggleInProgress || _display is not { CanAddress: true } display)
+        if (_rotatingSecondary || _hdrToggleInProgress || _display is not { CanAddress: true } display)
             return Task.CompletedTask;
         if (_lastKnownBrightness is null && IsVisible && !BrightnessSlider.IsEnabled)
             return Task.CompletedTask;
@@ -1459,7 +1479,7 @@ public partial class PopupWindow : Window
 
     private Task ApplySdrValue(double value)
     {
-        if (_hdrToggleInProgress || _display is not { } display ||
+        if (_rotatingSecondary || _hdrToggleInProgress || _display is not { } display ||
             !HdrSliderService.IsSupported || !HdrDetector.IsEnabled(display)) return Task.CompletedTask;
 
         double val = ClampSdr(Math.Round(value, 1));

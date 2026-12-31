@@ -36,6 +36,7 @@ export type PcStatus = {
 	device2?: string;
 	displayBrightness?: number | null;
 	displayId?: string | null;
+	secondaryOrientation?: "landscape" | "portrait-flipped" | "other" | null;
 	dimAvailable?: boolean;
 	sdrBrightness?: number;
 	dim?: number;
@@ -102,6 +103,7 @@ function fingerprintButtonStatus(status?: PcStatus): string {
 		gopher: status.gopher,
 		hdr: status.hdr,
 		autoHdr: status.autoHdr,
+		secondaryOrientation: status.secondaryOrientation,
 		audio: status.audio,
 		audioDeviceIndex: status.audioDeviceIndex,
 		device1: status.device1,
@@ -170,6 +172,13 @@ export abstract class CommandAction extends SingletonAction<CommandSettings> {
 		if (!status) return { tone: "unknown", stateText: "--", detailText: "" };
 
 		const value = status[this.statusKey];
+		if (this.statusKey === "secondaryOrientation") {
+			const detailText = value === "portrait-flipped" ? "Portrait\nflipped"
+				: value === "landscape" ? "Landscape"
+				: value === "other" ? "Rotate"
+				: "No second\nmonitor";
+			return { tone: value ? "neutral" : "unknown", stateText: "", detailText };
+		}
 		if (this.statusKey === "audio") {
 			const audio = String(value || "--");
 			return {
@@ -238,7 +247,7 @@ function normalizeAudio(value: string): string {
 	return value.toLowerCase().replace(/[^a-z0-9]+/g, "");
 }
 
-type IconName = "popup" | "controller" | "headphones" | "hdr" | "autoHdr" | "prayer";
+type IconName = "popup" | "controller" | "headphones" | "hdr" | "autoHdr" | "prayer" | "rotate";
 type IconTone = "on" | "off" | "neutral" | "unknown" | "pending" | "audioOne" | "audioTwo" | "prayer";
 type IconState = { tone: IconTone; stateText: string; detailText: string };
 
@@ -286,6 +295,11 @@ function renderIcon(icon: IconName, label: string, state: IconState): string {
 
 function iconSvg(icon: IconName, accent: string, dim: string): string {
 	switch (icon) {
+		case "rotate":
+			return `<g fill="none" stroke="${accent}" stroke-width="7" stroke-linejoin="round" stroke-linecap="round">
+				<rect x="24" y="38" width="74" height="48" rx="5"/>
+				<path d="M61 86v15M43 101h36M88 17c22 0 36 17 36 40M111 45l13 12 11-13"/>
+			</g>`;
 		case "popup":
 			return `<path d="M43 38h58a7 7 0 0 1 7 7v38a7 7 0 0 1-7 7H82l-10 15-10-15H43a7 7 0 0 1-7-7V45a7 7 0 0 1 7-7Z" fill="${dim}" stroke="${accent}" stroke-width="7" stroke-linejoin="round"/>
 				<path d="M52 55h40M52 69h28" stroke="${accent}" stroke-width="5" stroke-linecap="round" opacity=".9"/>`;

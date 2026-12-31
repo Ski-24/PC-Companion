@@ -8,7 +8,7 @@ namespace PCCompanion;
 public partial class PopupWindow : IPanelSource
 {
     private int _watchDisplayRevision;
-    private bool DisplayBusy => _brightnessSetInProgress || _sdrSetInProgress ||
+    private bool DisplayBusy => _rotatingSecondary || _brightnessSetInProgress || _sdrSetInProgress ||
         _hdrToggleInProgress || _brightnessCapturing || _sdrCapturing || _dimCapturing;
 
     async Task<Panel> IPanelSource.Read(string page)

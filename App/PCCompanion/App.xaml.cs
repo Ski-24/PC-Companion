@@ -32,6 +32,7 @@ public partial class App
                 case "--switch-audio":
                 case "--toggle-hdr":
                 case "--toggle-auto-hdr":
+                case "--toggle-secondary-orientation":
                     return a.ToLowerInvariant();
             }
 

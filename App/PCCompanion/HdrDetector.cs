@@ -72,6 +72,12 @@ static class HdrDetector
 
     public static DisplayMonitor? Primary() => GetMonitors().FirstOrDefault();
 
+    public static DisplayMonitor? Secondary(IEnumerable<DisplayMonitor> monitors) =>
+        monitors.Where(m => !m.IsPrimary && !m.IsMirrored && m.WorkArea.Width > 0 && m.WorkArea.Height > 0)
+            .OrderBy(m => int.TryParse(m.SourceName.Split("DISPLAY")[^1], out int number)
+                ? number : int.MaxValue)
+            .FirstOrDefault();
+
     public static bool IsEnabled() => IsEnabled(Primary());
 
     public static bool IsEnabled(DisplayMonitor? monitor) => GetAdvancedColorState(monitor).Enabled;
